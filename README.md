@@ -140,15 +140,18 @@ cd Antigravity2CN
 
 离线便携包默认**完全关闭联网**（`autoUpdate = off`），不会主动连接外网。如需从 `v1.0` 升级至新版本汉化，可按需手动触发或开启可选自动检查（仅更新本工具自身词典与引擎，绝不向 Antigravity 客户端注入任何代理配置，也不会修改系统代理）：
 
-- **手动升级（单次指定 HTTP/HTTPS 代理或直连）**：
+- **手动升级（默认自动检测当前系统代理，也可单次指定代理或强制直连）**：
   ```powershell
-  # Windows
+  # Windows：默认自动读取当前系统代理（未开启系统代理时直连）
+  .\update-cn.bat
   .\update-cn.bat --proxy http://127.0.0.1:2080
   .\update-cn.bat --no-proxy
   ```
   ```sh
-  # macOS（仅普通用户，禁止 sudo）
+  # macOS（仅普通用户，禁止 sudo）：默认自动读取当前系统代理
+  /bin/bash ./update-cn.command
   /bin/bash ./update-cn.command --proxy http://127.0.0.1:2080
+  /bin/bash ./update-cn.command --no-proxy
   ```
 - **持久化配置自动检查与代理地址**（配置保存在当前用户应用配置目录 `Antigravity2CN/updater.json`，不写入项目目录）：
   ```powershell
@@ -163,7 +166,7 @@ cd Antigravity2CN
   /bin/bash ./scripts/run_macos.sh config --auto-update prompt --set-proxy http://127.0.0.1:2080
   ```
 - **代理优先级与安全校验**：
-  - 优先级：`--no-proxy` > `--proxy <url>` > `updater.json` 中保存的 `proxy` > 环境变量 `HTTPS_PROXY` / `HTTP_PROXY`（遵循 `NO_PROXY`）。
+  - 优先级：`--no-proxy` > `--proxy <url>` > `updater.json` 中保存的 `proxy` > 环境变量 `HTTPS_PROXY` / `HTTP_PROXY`（遵循 `NO_PROXY`）> **当前操作系统代理**（Windows 只读检测 `Internet Settings` 注册表并尊重 `ProxyOverride`，macOS 只读检测 `/usr/sbin/scutil --proxy` 并尊重 `ExceptionsList`）> 直连。
   - 仅下载 Release 中的轻量跨平台载荷包 `antigravity2cn-payload.zip`（约 150–300 KB，不触碰运行中的 `.runtime/`），强制校验 `.sha256`、清单逐文件 SHA-256、路径白名单、JS 语法与词典完整性，失败自动回滚；若新版修改了外壳脚本或升级了 Node.js 运行时，会自动中止并提示下载完整平台包。
   - 启动/安装前可选自动检查默认 24 小时冷却、5 秒超时，**网络或代理失败绝不阻塞正常启动或安装**；单次传入 `--no-update-check` 可跳过当次自动检查。
   - 公开仓库在线更新无需任何 Token；如遇到 GitHub API 匿名速率限制，也可按需通过环境变量 `ANTIGRAVITY2CN_GITHUB_TOKEN` 提供只读 PAT（跨域重定向至资产 CDN 时会自动剥离认证头）。

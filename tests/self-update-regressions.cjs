@@ -149,7 +149,102 @@ test('self_update config persists autoUpdate, proxy and interval and enforces pr
         config: cleared,
         env: { HTTPS_PROXY: 'http://127.0.0.1:7890', NO_PROXY: 'api.github.com' },
         targetUrl: 'https://api.github.com/repos/x/y',
+        detectSystemProxyFn: () => 'http://127.0.0.1:2080',
     }), null);
+
+    // System proxy fallback when neither CLI, config nor env proxy is set.
+    assert.deepEqual(updater.resolveProxyWithSource({
+        config: cleared,
+        env: {},
+        targetUrl: 'https://api.github.com/repos/x/y',
+        detectSystemProxyFn: () => 'http://127.0.0.1:2080',
+    }), { proxy: 'http://127.0.0.1:2080', source: 'system' });
+    assert.deepEqual(updater.resolveProxyWithSource({
+        noProxy: true,
+        config: cleared,
+        env: {},
+        targetUrl: 'https://api.github.com/repos/x/y',
+        detectSystemProxyFn: () => 'http://127.0.0.1:2080',
+    }), { proxy: null, source: 'disabled' });
+    assert.deepEqual(updater.resolveProxyWithSource({
+        config: cleared,
+        env: { HTTPS_PROXY: 'http://127.0.0.1:7890' },
+        targetUrl: 'https://api.github.com/repos/x/y',
+        detectSystemProxyFn: () => 'http://127.0.0.1:2080',
+    }), { proxy: 'http://127.0.0.1:7890', source: 'env' });
+});
+
+test('system proxy parsers handle Windows registry, macOS scutil, bypass rules and SOCKS-only fallback', async t => {
+    const winSimple = [
+        'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+        '    ProxyEnable    REG_DWORD    0x1',
+        '    ProxyServer    REG_SZ    127.0.0.1:2080',
+        '    ProxyOverride    REG_SZ    localhost;127.*;*.local;<local>',
+    ].join('\r\n');
+    assert.equal(updater.parseWindowsProxyRegistry(winSimple, 'https://api.github.com/repos/x/y'), 'http://127.0.0.1:2080');
+
+    const winDisabled = winSimple.replace('0x1', '0x0');
+    assert.equal(updater.parseWindowsProxyRegistry(winDisabled, 'https://api.github.com/repos/x/y'), null);
+
+    const winPerProto = [
+        '    ProxyEnable    REG_DWORD    0x1',
+        '    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892',
+        '    ProxyOverride    REG_SZ    *.example.com;api.github.com',
+    ].join('\r\n');
+    assert.equal(updater.parseWindowsProxyRegistry(winPerProto, 'https://objects.githubusercontent.com/a'), 'http://127.0.0.1:7891');
+    assert.equal(updater.parseWindowsProxyRegistry(winPerProto, 'http://objects.githubusercontent.com/a'), 'http://127.0.0.1:7890');
+    assert.equal(updater.parseWindowsProxyRegistry(winPerProto, 'https://api.github.com/repos/x/y'), null);
+
+    const winSocksOnly = [
+        '    ProxyEnable    REG_DWORD    0x1',
+        '    ProxyServer    REG_SZ    socks=127.0.0.1:1080',
+    ].join('\r\n');
+    assert.equal(updater.parseWindowsProxyRegistry(winSocksOnly, 'https://api.github.com/repos/x/y'), null);
+
+    const macScutil = [
+        '<dictionary> {',
+        '  ExceptionsList : <array> {',
+        '    0 : *.local',
+        '    1 : 169.254/16',
+        '    2 : *.bypass.test',
+        '  }',
+        '  HTTPEnable : 1',
+        '  HTTPPort : 7890',
+        '  HTTPProxy : 127.0.0.1',
+        '  HTTPSEnable : 1',
+        '  HTTPSPort : 7891',
+        '  HTTPSProxy : 127.0.0.1',
+        '}',
+    ].join('\n');
+    assert.equal(updater.parseMacScutilProxy(macScutil, 'https://api.github.com/repos/x/y'), 'http://127.0.0.1:7891');
+    assert.equal(updater.parseMacScutilProxy(macScutil, 'http://api.github.com/repos/x/y'), 'http://127.0.0.1:7890');
+    assert.equal(updater.parseMacScutilProxy(macScutil, 'https://foo.bypass.test/x'), null);
+
+    // End-to-end check command uses detected system proxy by default and logs its source.
+    const work = tempDir(t, 'ag-sysproxy-');
+    const localProject = path.join(work, 'portable');
+    const configPath = path.join(work, 'cfg', 'updater.json');
+    createSyntheticProject(localProject, '1.1.2');
+    const seenProxies = [];
+    const logs = [];
+    const code = await updater.main(['check'], {
+        projectRoot: localProject,
+        configPath,
+        env: {},
+        detectSystemProxy: () => 'http://127.0.0.1:2080',
+        _httpGetSingle: async (_url, options) => {
+            seenProxies.push(options.proxy);
+            return {
+                statusCode: 200,
+                headers: {},
+                body: Buffer.from(JSON.stringify({ tag_name: 'v1.1.2', name: 'v1.1.2', assets: [] })),
+            };
+        },
+        logger: { log: (m) => logs.push(m), error: (m) => logs.push(m) },
+    });
+    assert.equal(code, 0, logs.join('\n'));
+    assert.deepEqual(seenProxies, ['http://127.0.0.1:2080']);
+    assert.ok(logs.some(line => line.includes('http://127.0.0.1:2080 (系统代理)')), logs.join('\n'));
 });
 
 test('self_update auto mode stays completely offline by default, honors cooldown and never blocks on errors', async t => {

@@ -221,27 +221,188 @@ function saveConfig(cfg, configPath = getConfigPath()) {
     return normalized;
 }
 
-function shouldBypassProxy(hostname, noProxyValue) {
-    if (!noProxyValue) return false;
-    const host = String(hostname || '').toLowerCase();
-    const rules = String(noProxyValue).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-    for (const rule of rules) {
-        if (rule === '*') return true;
-        const clean = rule.replace(/:\d+$/, '');
-        if (!clean) continue;
-        if (clean.startsWith('.')) {
-            if (host.endsWith(clean) || host === clean.slice(1)) return true;
-        } else if (host === clean || host.endsWith('.' + clean)) {
-            return true;
-        }
+function matchesBypassPattern(hostname, pattern) {
+    const host = String(hostname || '').trim().toLowerCase();
+    const raw = String(pattern || '').trim().toLowerCase();
+    if (!host || !raw) return false;
+    if (raw === '*') return true;
+    if (raw === '<local>') {
+        return !host.includes('.') || host === 'localhost' || host === '127.0.0.1' || host === '::1';
     }
-    return false;
+    const clean = raw.replace(/:\d+$/, '');
+    if (!clean) return false;
+    if (clean.includes('*')) {
+        const escaped = clean.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+        return new RegExp(`^${escaped}$`, 'i').test(host);
+    }
+    if (clean.startsWith('.')) {
+        return host.endsWith(clean) || host === clean.slice(1);
+    }
+    return host === clean || host.endsWith('.' + clean);
 }
 
-function resolveProxy({ cliProxy = '', noProxy = false, config = defaultConfig(), env = process.env, targetUrl = '' } = {}) {
-    if (noProxy) return null;
-    if (cliProxy) return validateProxyUrl(cliProxy);
-    if (config && config.proxy) return validateProxyUrl(config.proxy);
+function shouldBypassProxy(hostname, noProxyValue) {
+    if (!noProxyValue) return false;
+    const rules = String(noProxyValue).split(/[;,]/).map(s => s.trim()).filter(Boolean);
+    return rules.some(rule => matchesBypassPattern(hostname, rule));
+}
+
+function normalizeProxyEndpoint(rawEndpoint) {
+    const trimmed = String(rawEndpoint || '').trim();
+    if (!trimmed) return null;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+        if (!/^https?:\/\//i.test(trimmed)) return null;
+        try { return validateProxyUrl(trimmed); } catch (_e) { return null; }
+    }
+    const colonCount = (trimmed.match(/:/g) || []).length;
+    const candidate = (colonCount > 1 && !trimmed.startsWith('['))
+        ? `http://[${trimmed}]`
+        : `http://${trimmed}`;
+    try { return validateProxyUrl(candidate); } catch (_e) { return null; }
+}
+
+function parseWindowsProxyRegistry(rawOutput, targetUrl = '') {
+    let targetHost = '';
+    let isHttps = true;
+    if (targetUrl) {
+        try {
+            const u = new URL(targetUrl);
+            targetHost = u.hostname;
+            isHttps = u.protocol === 'https:';
+        } catch (_e) {}
+    }
+
+    let enabled = false;
+    let proxyServer = '';
+    let proxyOverride = '';
+
+    for (const line of String(rawOutput || '').split(/\r?\n/)) {
+        const m = line.match(/^\s*(ProxyEnable|ProxyServer|ProxyOverride)\s+REG_\w+\s+(.*)$/i);
+        if (!m) continue;
+        const key = m[1].toLowerCase();
+        const val = m[2].trim();
+        if (key === 'proxyenable') {
+            enabled = Number.parseInt(val, 0) === 1;
+        } else if (key === 'proxyserver') {
+            proxyServer = val;
+        } else if (key === 'proxyoverride') {
+            proxyOverride = val;
+        }
+    }
+
+    if (!enabled || !proxyServer) return null;
+    if (targetHost && proxyOverride && shouldBypassProxy(targetHost, proxyOverride)) {
+        return null;
+    }
+
+    if (proxyServer.includes('=')) {
+        const entries = Object.create(null);
+        for (const part of proxyServer.split(';')) {
+            const eqIdx = part.indexOf('=');
+            if (eqIdx <= 0) continue;
+            const proto = part.slice(0, eqIdx).trim().toLowerCase();
+            const addr = part.slice(eqIdx + 1).trim();
+            if (proto && addr) entries[proto] = addr;
+        }
+        const selected = isHttps ? (entries.https || entries.http || '') : (entries.http || '');
+        return normalizeProxyEndpoint(selected);
+    }
+
+    return normalizeProxyEndpoint(proxyServer);
+}
+
+function parseMacScutilProxy(rawOutput, targetUrl = '') {
+    let targetHost = '';
+    let isHttps = true;
+    if (targetUrl) {
+        try {
+            const u = new URL(targetUrl);
+            targetHost = u.hostname;
+            isHttps = u.protocol === 'https:';
+        } catch (_e) {}
+    }
+
+    const scalars = Object.create(null);
+    const exceptions = [];
+    let inExceptions = false;
+
+    for (const line of String(rawOutput || '').split(/\r?\n/)) {
+        if (inExceptions) {
+            if (/^\s*\}/.test(line)) {
+                inExceptions = false;
+                continue;
+            }
+            const em = line.match(/^\s*\d+\s*:\s*(.+)$/);
+            if (em && em[1].trim()) exceptions.push(em[1].trim());
+            continue;
+        }
+        if (/^\s*ExceptionsList\s*:\s*<array>\s*\{/.test(line)) {
+            inExceptions = true;
+            continue;
+        }
+        const m = line.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+)$/);
+        if (m) {
+            scalars[m[1]] = m[2].trim();
+        }
+    }
+
+    if (targetHost && exceptions.length > 0 && exceptions.some(rule => matchesBypassPattern(targetHost, rule))) {
+        return null;
+    }
+
+    const buildEndpoint = (host, port) => {
+        const h = String(host || '').trim();
+        if (!h) return null;
+        const p = String(port || '').trim();
+        const formattedHost = (h.includes(':') && !h.startsWith('[')) ? `[${h}]` : h;
+        const raw = /^\d+$/.test(p) ? `${formattedHost}:${p}` : formattedHost;
+        return normalizeProxyEndpoint(raw);
+    };
+
+    if (isHttps && scalars.HTTPSEnable === '1' && scalars.HTTPSProxy) {
+        return buildEndpoint(scalars.HTTPSProxy, scalars.HTTPSPort);
+    }
+    if (scalars.HTTPEnable === '1' && scalars.HTTPProxy) {
+        return buildEndpoint(scalars.HTTPProxy, scalars.HTTPPort);
+    }
+    return null;
+}
+
+function detectSystemProxy(targetUrl = '', deps = {}) {
+    const platform = deps.platform || process.platform;
+    const execFileSyncFn = deps.execFileSync || childProcess.execFileSync;
+    try {
+        if (platform === 'win32') {
+            const out = execFileSyncFn(
+                'reg',
+                ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }
+            );
+            return parseWindowsProxyRegistry(out, targetUrl);
+        }
+        if (platform === 'darwin') {
+            const out = execFileSyncFn(
+                '/usr/sbin/scutil',
+                ['--proxy'],
+                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }
+            );
+            return parseMacScutilProxy(out, targetUrl);
+        }
+    } catch (_e) {}
+    return null;
+}
+
+function resolveProxyWithSource({
+    cliProxy = '',
+    noProxy = false,
+    config = defaultConfig(),
+    env = process.env,
+    targetUrl = '',
+    detectSystemProxyFn = detectSystemProxy,
+} = {}) {
+    if (noProxy) return { proxy: null, source: 'disabled' };
+    if (cliProxy) return { proxy: validateProxyUrl(cliProxy), source: 'cli' };
+    if (config && config.proxy) return { proxy: validateProxyUrl(config.proxy), source: 'config' };
 
     let targetHost = '';
     let isHttps = true;
@@ -254,12 +415,33 @@ function resolveProxy({ cliProxy = '', noProxy = false, config = defaultConfig()
     }
     const noProxyEnv = env.NO_PROXY || env.no_proxy || '';
     if (targetHost && shouldBypassProxy(targetHost, noProxyEnv)) {
-        return null;
+        return { proxy: null, source: 'bypass' };
     }
     const envProxy = isHttps
         ? (env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || '')
         : (env.HTTP_PROXY || env.http_proxy || '');
-    return envProxy ? validateProxyUrl(envProxy) : null;
+    if (envProxy) {
+        return { proxy: validateProxyUrl(envProxy), source: 'env' };
+    }
+    if (typeof detectSystemProxyFn === 'function') {
+        const sysProxy = detectSystemProxyFn(targetUrl);
+        if (sysProxy) {
+            return { proxy: sysProxy, source: 'system' };
+        }
+    }
+    return { proxy: null, source: 'direct' };
+}
+
+function resolveProxy(options = {}) {
+    return resolveProxyWithSource(options).proxy;
+}
+
+function formatProxySourceLabel(source) {
+    if (source === 'cli') return '命令行';
+    if (source === 'config') return '配置文件';
+    if (source === 'env') return '环境变量';
+    if (source === 'system') return '系统代理';
+    return '';
 }
 
 function isAllowedRemoteUrl(urlObj, allowInsecureForTest = false) {
@@ -925,9 +1107,18 @@ async function main(argv = process.argv.slice(2), deps = {}) {
             changed = true;
         }
         const finalCfg = changed ? saveConfig(cfg, configPath) : cfg;
+        const probeResolved = resolveProxyWithSource({
+            config: finalCfg,
+            env: deps.env || process.env,
+            targetUrl: (deps.apiBase || 'https://api.github.com') + '/repos/' + (deps.repo || DEFAULT_REPO),
+            detectSystemProxyFn: deps.detectSystemProxy || detectSystemProxy,
+        });
+        const detectedHint = probeResolved.proxy
+            ? `自动检测；当前生效: ${probeResolved.proxy} (${formatProxySourceLabel(probeResolved.source)})`
+            : '自动检测；当前未检测到环境变量或系统代理，将直连';
         logger.log(`[配置] 配置文件: ${configPath}`);
         logger.log(`  autoUpdate         : ${finalCfg.autoUpdate} (off=关闭联网, prompt=发现新版询问, auto=静默升级)`);
-        logger.log(`  proxy              : ${finalCfg.proxy || '(未设置，将按需回退环境变量 HTTPS_PROXY/HTTP_PROXY)'}`);
+        logger.log(`  proxy              : ${finalCfg.proxy || `(未设置，${detectedHint})`}`);
         logger.log(`  checkIntervalHours : ${finalCfg.checkIntervalHours}`);
         logger.log(`  lastCheckedAt      : ${finalCfg.lastCheckedAt || '(从未检查)'}`);
         return 0;
@@ -935,6 +1126,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
 
     const config = loadConfig(configPath);
     const localState = readLocalState(projectRoot);
+    const detectSystemProxyFn = deps.detectSystemProxy || detectSystemProxy;
 
     if (opts.command === 'auto') {
         if (config.autoUpdate === 'off') {
@@ -951,6 +1143,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
                 config,
                 env: deps.env || process.env,
                 targetUrl: (deps.apiBase || 'https://api.github.com') + '/repos/' + (deps.repo || DEFAULT_REPO),
+                detectSystemProxyFn,
             });
         } catch (e) {
             logger.error(`[更新提示] 代理配置无效，已跳过自动检查: ${e.message}`);
@@ -990,21 +1183,24 @@ async function main(argv = process.argv.slice(2), deps = {}) {
     }
 
     // Explicit `check` or `apply`
-    let proxy = null;
+    let resolvedProxy = { proxy: null, source: 'direct' };
     try {
-        proxy = resolveProxy({
+        resolvedProxy = resolveProxyWithSource({
             cliProxy: opts.proxy,
             noProxy: opts.noProxy,
             config,
             env: deps.env || process.env,
             targetUrl: (deps.apiBase || 'https://api.github.com') + '/repos/' + (deps.repo || DEFAULT_REPO),
+            detectSystemProxyFn,
         });
     } catch (e) {
         logger.error(`[错误] ${e.message}`);
         return 1;
     }
+    const proxy = resolvedProxy.proxy;
+    const proxySourceLabel = formatProxySourceLabel(resolvedProxy.source);
 
-    logger.log(`[检查] 当前本地版本: v${localState.version}${proxy ? ` | 代理: ${proxy}` : ' | 直连'}`);
+    logger.log(`[检查] 当前本地版本: v${localState.version}${proxy ? ` | 代理: ${proxy}${proxySourceLabel ? ` (${proxySourceLabel})` : ''}` : ' | 直连'}`);
     let release;
     try {
         release = await fetchLatestRelease({
@@ -1078,7 +1274,13 @@ module.exports = {
     validateProxyUrl,
     loadConfig,
     saveConfig,
+    matchesBypassPattern,
     shouldBypassProxy,
+    normalizeProxyEndpoint,
+    parseWindowsProxyRegistry,
+    parseMacScutilProxy,
+    detectSystemProxy,
+    resolveProxyWithSource,
     resolveProxy,
     isAllowedRemoteUrl,
     isAllowedPayloadPath,
