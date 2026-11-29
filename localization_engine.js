@@ -31,6 +31,81 @@ const DICTS_FOLDER = 'dicts';
 const SIGNATURE_START = "/* --- ANTIGRAVITY CHINESE LOCALIZATION START --- */";
 const SIGNATURE_END = "/* --- ANTIGRAVITY CHINESE LOCALIZATION END --- */";
 
+// 比较形如 v8.17.0 / v24.22.2 的 Node 版本目录名，按数值升序排列（字典序会把 v8 误排在 v24 之后）
+function compareNodeVersions(a, b) {
+    const parse = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pa = parse(a);
+    const pb = parse(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const diff = (pa[i] || 0) - (pb[i] || 0);
+        if (diff !== 0) return diff;
+    }
+    return 0;
+}
+
+// 选取一个支持现代语法（可选链 ?. 等，Node >= 14）的解释器用于 --check 校验。
+function resolveCheckNode() {
+    const majorOf = out => {
+        const m = String(out).trim().match(/v?(\d+)\./);
+        return m ? parseInt(m[1], 10) : 0;
+    };
+    if (majorOf(process.versions && process.versions.node) >= 14) return process.execPath;
+    const exeName = process.platform === 'win32' ? 'node.exe' : 'node';
+    const seen = new Set();
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+        if (!dir || seen.has(dir)) continue;
+        seen.add(dir);
+        const candidate = path.join(dir, exeName);
+        if (!fs.existsSync(candidate)) continue;
+        try {
+            const ver = child_process.execFileSync(candidate, ['-v'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+            if (majorOf(ver) >= 14) return candidate;
+        } catch (e) {}
+    }
+    return null;
+}
+
+function checkSupportedNodeVersion() {
+    const parts = String((typeof process !== 'undefined' && process.versions && process.versions.node) || '0.0.0').split('.');
+    const major = parseInt(parts[0], 10) || 0;
+    if (major < 16) {
+        console.error('[错误] 当前 Node.js 版本过低 (' + process.versions.node + ')，无法兼容 Antigravity 2.x 现代语法或安装引擎需求。请安装 Node.js 18 LTS 及以上版本，并确认终端 PATH 优先指向新版 node。');
+        return false;
+    }
+    if (major < 18) {
+        console.warn('[警告] 检测到 Node.js 版本为 ' + process.versions.node + '（建议使用 18 LTS 及以上版本以获得完整兼容性）。');
+    }
+    return true;
+}
+
+function resolveRealHome() {
+    if (process.platform === 'linux' && process.env.SUDO_USER && process.env.SUDO_USER !== 'root') {
+        const sudoUser = process.env.SUDO_USER;
+        try {
+            const passwd = fs.readFileSync('/etc/passwd', 'utf8');
+            for (const line of passwd.split(/\r?\n/)) {
+                if (!line || line.startsWith('#')) continue;
+                const fields = line.split(':');
+                if (fields[0] === sudoUser && fields.length >= 6 && fields[5] && fs.existsSync(fields[5])) {
+                    return fields[5];
+                }
+            }
+        } catch (e) {}
+        const fallbackHome = path.join('/home', sudoUser);
+        if (fs.existsSync(fallbackHome)) return fallbackHome;
+    }
+    return os.homedir();
+}
+
+function resolveLinuxConfigBaseDir() {
+    const isSudoLinux = process.platform === 'linux' && Boolean(process.env.SUDO_USER && process.env.SUDO_USER !== 'root');
+    const xdg = process.env.XDG_CONFIG_HOME;
+    if (xdg && (!isSudoLinux || !xdg.startsWith('/root/'))) {
+        return xdg;
+    }
+    return path.join(resolveRealHome(), '.config');
+}
+
 function normalizeText(text) {
     if (!text) return "";
     return text.replace(/\s+/g, ' ')
@@ -98,7 +173,158 @@ function generateJs() {
 
 let wasAppRunning = false;
 
-function checkIfAppIsRunning() {
+function resolveLinuxAppRoot(installDir) {
+    if (!installDir) return null;
+    let resolved = path.resolve(installDir);
+    if (path.basename(resolved).toLowerCase() === 'resources' && fs.existsSync(path.join(resolved, 'app.asar'))) {
+        resolved = path.dirname(resolved);
+    }
+    return resolved;
+}
+
+function findLinuxExecutable(installDir) {
+    const appRoot = resolveLinuxAppRoot(installDir);
+    if (!appRoot) return null;
+    for (const name of ['antigravity', 'Antigravity', 'antigravity-bin']) {
+        const candidate = path.join(appRoot, name);
+        try {
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                return candidate;
+            }
+        } catch (e) {}
+    }
+    return null;
+}
+
+function extractLinuxDirsFromWrapper(scriptPath) {
+    const dirs = [];
+    try {
+        const stat = fs.statSync(scriptPath);
+        if (!stat.isFile() || stat.size === 0 || stat.size > 32768) return dirs;
+        const buf = fs.readFileSync(scriptPath);
+        if (!buf.subarray(0, 2).equals(Buffer.from('#!'))) return dirs;
+        const text = buf.toString('utf8');
+        const pathRegex = /(["'])(\/[^"'\r\n]*antigravity[^"'\r\n]*)\1|(?:^|[\s=])(\/[^\s"'`$;|&<>()]*antigravity[^\s"'`$;|&<>()]*)/gim;
+        let m;
+        while ((m = pathRegex.exec(text)) !== null) {
+            const raw = (m[2] || m[3] || '').replace(/\/+$/, '');
+            if (!raw || raw.includes('$')) continue;
+            dirs.push(raw);
+            const parent = path.dirname(raw);
+            if (parent && parent !== '/' && parent !== raw) dirs.push(parent);
+        }
+    } catch (e) {}
+    return dirs;
+}
+
+function extractLinuxDirsFromDesktopFile(desktopPath) {
+    const dirs = [];
+    try {
+        if (!fs.existsSync(desktopPath) || !fs.statSync(desktopPath).isFile()) return dirs;
+        const text = fs.readFileSync(desktopPath, 'utf8');
+        for (const line of text.split(/\r?\n/)) {
+            const m = line.match(/^\s*Exec\s*=\s*(.+)$/);
+            if (!m) continue;
+            const execVal = m[1].trim();
+            const firstTokenMatch = execVal.match(/^"([^"]+)"|^'([^']+)'|^(\S+)/);
+            const bin = firstTokenMatch ? (firstTokenMatch[1] || firstTokenMatch[2] || firstTokenMatch[3]) : '';
+            if (!bin || !path.isAbsolute(bin)) continue;
+            try {
+                const real = fs.realpathSync(bin);
+                dirs.push(path.dirname(real));
+                dirs.push(path.dirname(path.dirname(real)));
+                for (const d of extractLinuxDirsFromWrapper(real)) dirs.push(d);
+            } catch (e) {
+                dirs.push(path.dirname(bin));
+            }
+        }
+    } catch (e) {}
+    return dirs;
+}
+
+function findLinuxLauncher(installDir) {
+    const appRoot = resolveLinuxAppRoot(installDir);
+    if (!appRoot) return null;
+    const realHome = resolveRealHome();
+    const binCandidates = [
+        '/usr/local/bin/antigravity',
+        '/usr/bin/antigravity',
+        path.join(realHome, '.local', 'bin', 'antigravity')
+    ];
+    for (const binPath of binCandidates) {
+        try {
+            if (!fs.existsSync(binPath) || !fs.statSync(binPath).isFile()) continue;
+            const real = fs.realpathSync(binPath);
+            if (real === appRoot || real.startsWith(appRoot + path.sep)) {
+                return binPath;
+            }
+            const referencedDirs = extractLinuxDirsFromWrapper(real).map(d => path.resolve(d));
+            if (referencedDirs.some(d => d === appRoot || d.startsWith(appRoot + path.sep))) {
+                return binPath;
+            }
+        } catch (e) {}
+    }
+    return findLinuxExecutable(installDir);
+}
+
+function getAncestorPids() {
+    const ancestors = new Set([process.pid]);
+    if (process.ppid) ancestors.add(process.ppid);
+    if (process.platform !== 'linux') return ancestors;
+    let current = process.ppid;
+    for (let depth = 0; depth < 32 && current > 1; depth++) {
+        try {
+            const stat = fs.readFileSync(`/proc/${current}/stat`, 'utf8');
+            const closeParen = stat.lastIndexOf(')');
+            if (closeParen === -1) break;
+            const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
+            const ppid = Number(fields[1]);
+            if (!Number.isInteger(ppid) || ppid <= 1 || ancestors.has(ppid)) break;
+            ancestors.add(ppid);
+            current = ppid;
+        } catch (e) {
+            break;
+        }
+    }
+    return ancestors;
+}
+
+function findLinuxAppPids(installDir, procDir = '/proc') {
+    const pids = [];
+    if (!fs.existsSync(procDir)) return pids;
+    const ancestors = getAncestorPids();
+    const appRoot = resolveLinuxAppRoot(installDir);
+    let entries;
+    try {
+        entries = fs.readdirSync(procDir);
+    } catch (e) {
+        return pids;
+    }
+    for (const entry of entries) {
+        if (!/^\d+$/.test(entry)) continue;
+        const pid = Number(entry);
+        if (!Number.isInteger(pid) || pid <= 1 || ancestors.has(pid)) continue;
+        let exePath = '';
+        try {
+            exePath = fs.readlinkSync(path.join(procDir, entry, 'exe')).replace(/ \(deleted\)$/, '');
+        } catch (e) {
+            continue;
+        }
+        if (!exePath) continue;
+        const base = path.basename(exePath).toLowerCase();
+        if (base !== 'antigravity' && base !== 'antigravity-bin') continue;
+        if (appRoot) {
+            if (exePath === appRoot || exePath.startsWith(appRoot + path.sep)) {
+                pids.push(pid);
+            }
+        } else {
+            pids.push(pid);
+        }
+    }
+    return pids;
+}
+
+function checkIfAppIsRunning(installDir) {
     try {
         if (process.platform === 'win32') {
             const stdout = child_process.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -106,6 +332,8 @@ function checkIfAppIsRunning() {
         } else if (process.platform === 'darwin') {
             const stdout = child_process.execSync('pgrep -x Antigravity || pgrep -f "/Antigravity\\.app/Contents/MacOS/Antigravity"', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
             return stdout.trim().length > 0;
+        } else if (process.platform === 'linux') {
+            return findLinuxAppPids(installDir).length > 0;
         }
     } catch (e) {
         // ignore
@@ -122,12 +350,16 @@ function sleepSync(ms) {
     }
 }
 
-function closeAntigravityProcesses() {
+function closeAntigravityProcesses(installDir) {
     console.log("[1] 检测到 Antigravity 客户端正在运行，正在关闭以解除文件锁...");
     try {
         // 第一阶段：尝试发送温和退出信号 (WM_CLOSE / SIGTERM)，让客户端有机会触发 before-quit 优雅落盘
         if (process.platform === 'win32') {
             child_process.execSync('taskkill /im Antigravity.exe >nul 2>nul');
+        } else if (process.platform === 'linux') {
+            for (const pid of findLinuxAppPids(installDir)) {
+                try { process.kill(pid, 'SIGTERM'); } catch (e) {}
+            }
         } else {
             child_process.execSync('killall -TERM Antigravity >/dev/null 2>&1; pkill -TERM -x Antigravity >/dev/null 2>&1');
         }
@@ -137,13 +369,17 @@ function closeAntigravityProcesses() {
     const waitStart = Date.now();
     while (Date.now() - waitStart < 2500) {
         sleepSync(250);
-        if (!checkIfAppIsRunning()) break;
+        if (!checkIfAppIsRunning(installDir)) break;
     }
 
-    // 第二阶段：无论主窗口是否已关闭，都必须执行 /f /t 彻底清理所有残余的 Electron GPU/渲染子进程，彻底释放 app.asar 文件锁
+    // 第二阶段：无论主窗口是否已关闭，都必须彻底清理所有残余的 Electron GPU/渲染子进程，彻底释放 app.asar 文件锁
     try {
         if (process.platform === 'win32') {
             child_process.execSync('taskkill /f /im Antigravity.exe /t >nul 2>nul');
+        } else if (process.platform === 'linux') {
+            for (const pid of findLinuxAppPids(installDir)) {
+                try { process.kill(pid, 'SIGKILL'); } catch (e) {}
+            }
         } else {
             child_process.execSync('killall Antigravity >/dev/null 2>&1; killall "Antigravity Helper" >/dev/null 2>&1; pkill -x Antigravity >/dev/null 2>&1; pkill -f "/Antigravity\\.app/Contents/MacOS/Antigravity" >/dev/null 2>&1');
         }
@@ -170,7 +406,7 @@ function detectInstallationDir(manualDir) {
     const addCandidate = (candidate) => {
         if (!candidate) return;
         const normalized = path.resolve(candidate);
-        const key = normalized.toLowerCase();
+        const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
         if (!seenCandidates.has(key)) {
             candidates.push(normalized);
             seenCandidates.add(key);
@@ -218,8 +454,63 @@ function detectInstallationDir(manualDir) {
             addCandidate(path.join(localAppdata, 'Programs', 'antigravity'));
         }
     } else if (process.platform === 'darwin') {
+        addCandidate(process.env.ANTIGRAVITY_INSTALL_DIR);
+        addCandidate(process.env.ANTIGRAVITY_HOME);
         addCandidate(path.join(os.homedir(), 'Applications', 'Antigravity.app'));
         addCandidate('/Applications/Antigravity.app');
+    } else if (process.platform === 'linux') {
+        addCandidate(process.env.ANTIGRAVITY_INSTALL_DIR);
+        addCandidate(process.env.ANTIGRAVITY_HOME);
+
+        const realHome = resolveRealHome();
+        const binDirs = new Set([
+            '/usr/local/bin',
+            '/usr/bin',
+            path.join(realHome, '.local', 'bin'),
+            ...(process.env.PATH || '').split(':').filter(Boolean)
+        ]);
+        for (const binDir of binDirs) {
+            for (const binName of ['antigravity', 'Antigravity']) {
+                const binPath = path.join(binDir, binName);
+                try {
+                    if (!fs.existsSync(binPath) || !fs.statSync(binPath).isFile()) continue;
+                    const real = fs.realpathSync(binPath);
+                    addCandidate(path.dirname(real));
+                    addCandidate(path.dirname(path.dirname(real)));
+                    for (const d of extractLinuxDirsFromWrapper(real)) {
+                        addCandidate(d);
+                    }
+                } catch (e) {}
+            }
+        }
+
+        for (const desktopPath of [
+            '/usr/share/applications/antigravity.desktop',
+            '/usr/local/share/applications/antigravity.desktop',
+            path.join(realHome, '.local', 'share', 'applications', 'antigravity.desktop')
+        ]) {
+            for (const d of extractLinuxDirsFromDesktopFile(desktopPath)) {
+                addCandidate(d);
+            }
+        }
+
+        for (const linuxCandidate of [
+            '/opt/antigravity',
+            '/opt/Antigravity',
+            '/usr/share/antigravity',
+            '/usr/share/Antigravity',
+            '/usr/lib/antigravity',
+            '/usr/lib/Antigravity',
+            '/usr/local/lib/antigravity',
+            '/usr/local/share/antigravity',
+            path.join(realHome, '.local', 'share', 'antigravity'),
+            path.join(realHome, '.local', 'share', 'Antigravity'),
+            path.join(realHome, '.local', 'opt', 'antigravity'),
+            path.join(realHome, 'Applications', 'Antigravity'),
+            path.join(realHome, 'antigravity')
+        ]) {
+            addCandidate(linuxCandidate);
+        }
     }
 
     for (const p of candidates) {
@@ -249,7 +540,7 @@ function cleanElectronCache() {
     } else if (process.platform === 'win32') {
         baseAppSupportDir = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     } else {
-        baseAppSupportDir = path.join(os.homedir(), '.config');
+        baseAppSupportDir = resolveLinuxConfigBaseDir();
     }
 
     const cacheDirNames = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache']);
@@ -281,7 +572,10 @@ function cleanElectronCache() {
         }
     }
 
-    for (const appDirName of ['Antigravity', 'Antigravity IDE']) {
+    const appDirNames = process.platform === 'linux'
+        ? ['Antigravity', 'Antigravity IDE', 'antigravity']
+        : ['Antigravity', 'Antigravity IDE'];
+    for (const appDirName of appDirNames) {
         walkCacheDirs(path.join(baseAppSupportDir, appDirName), 0);
     }
 
@@ -375,17 +669,22 @@ function ensureWritePermission(targetDir) {
             return true;
         } catch (err) {
             if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+                console.error('[权限] 当前用户对目标目录缺少写入权限，请右键以管理员身份运行安装脚本。');
                 return false;
             }
             return true;
         }
     }
-    if (process.platform !== 'darwin') return true;
+    if (process.platform !== 'darwin' && process.platform !== 'linux') return true;
     try {
         fs.accessSync(targetDir, fs.constants.W_OK);
         return true;
     } catch (err) {
-        console.error('[权限] macOS 应用目录不可写；请使用当前用户拥有的 ~/Applications/Antigravity.app，不要使用 sudo。');
+        if (process.platform === 'darwin') {
+            console.error('[权限] macOS 应用目录不可写；请使用当前用户拥有的 ~/Applications/Antigravity.app（不要使用 sudo），并在“系统设置 -> 隐私与安全性 -> App 管理”中允许终端应用后按 Cmd+Q 重启终端重试。');
+        } else {
+            console.error('[权限] 当前用户对 Linux 应用目录缺少写入权限，请确认目录权限后重试。');
+        }
         return false;
     }
 }
@@ -464,11 +763,16 @@ function install20(resourcesDir, noKill = false) {
         }
 
         validateAsarCandidate(sourceArchive, candidatePath, SIGNATURE_START);
+        const checkNode = resolveCheckNode();
+        if (!checkNode) {
+            console.warn(`[警告] 当前 Node (${process.versions.node}) 过旧且未找到 Node >= 14，已跳过候选包语法校验。建议升级 Node 后重试以获得完整校验。`);
+        }
         for (const [relPath, buf] of modifiedFiles.entries()) {
             const checkFile = path.join(buildDir, path.basename(relPath));
             fs.writeFileSync(checkFile, buf);
+            if (!checkNode) continue;
             try {
-                child_process.execFileSync(process.execPath, ['--check', checkFile], { stdio: 'pipe' });
+                child_process.execFileSync(checkNode, ['--check', checkFile], { stdio: 'pipe' });
             } catch (syntaxErr) {
                 const detail = syntaxErr.stderr ? String(syntaxErr.stderr).trim() : syntaxErr.message;
                 throw new Error(`语法校验失败 (${relPath}): ${detail}`);
@@ -585,6 +889,9 @@ function canRestartApp(installDir) {
     if (process.platform === 'darwin') {
         return isValidMacAppBundle(resolveMacAppBundle(installDir));
     }
+    if (process.platform === 'linux') {
+        return Boolean(findLinuxExecutable(installDir));
+    }
     return false;
 }
 
@@ -594,6 +901,9 @@ function canRestartApp(installDir) {
 function main() {
     if (typeof require === 'function' && typeof module !== 'undefined' && require.main !== module) {
         return;
+    }
+    if (!process.argv.includes('--huifu') && !checkSupportedNodeVersion()) {
+        process.exit(1);
     }
     let huifu = false;
     let manualDir = "";
@@ -633,11 +943,11 @@ function main() {
     const installDir = detectInstallationDir(manualDir);
 
     // 2. 检测客户端是否正在运行，并根据参数决定是否关闭以解除文件锁定
-    wasAppRunning = checkIfAppIsRunning();
+    wasAppRunning = checkIfAppIsRunning(installDir);
     if (noKill) {
         console.log("[跳过] 检测到 --no-kill 参数，跳过关闭 Antigravity 运行进程。");
     } else if (wasAppRunning) {
-        closeAntigravityProcesses();
+        closeAntigravityProcesses(installDir);
     }
 
     // 3. 找到 resources 资源目录
@@ -699,6 +1009,18 @@ function main() {
                 } else {
                     console.warn(`[警告] 客户端启动失败: ${openRes.stderr || openRes.stdout}`);
                 }
+            } else if (process.platform === 'linux') {
+                if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) {
+                    const launcher = findLinuxLauncher(installDir) || findLinuxExecutable(installDir);
+                    if (launcher) {
+                        const child = child_process.spawn(launcher, [], {
+                            detached: true,
+                            stdio: 'ignore'
+                        });
+                        child.unref();
+                        console.log("[启动] 客户端启动成功！");
+                    }
+                }
             }
         } catch (e) {
             console.warn(`[警告] 客户端启动失败: ${e.message}`);
@@ -716,7 +1038,20 @@ if (typeof module !== 'undefined' && module.exports) {
         resignAppOnMac,
         resolveMacAppBundle,
         isValidMacAppBundle,
-        canRestartApp
+        canRestartApp,
+        checkSupportedNodeVersion,
+        compareNodeVersions,
+        resolveCheckNode,
+        resolveRealHome,
+        resolveLinuxConfigBaseDir,
+        resolveLinuxAppRoot,
+        findLinuxExecutable,
+        findLinuxLauncher,
+        findLinuxAppPids,
+        extractLinuxDirsFromWrapper,
+        extractLinuxDirsFromDesktopFile,
+        detectInstallationDir,
+        cleanElectronCache
     };
 }
 

@@ -20,8 +20,8 @@
 > [!NOTE]
 > 现有词典与回归用例包含上游 v2.35.1 相关界面。客户端每次升级都可能调整模块结构和注入位置，版本号相近也不等于已经验证兼容。
 
-- **汉化范围**：主界面、顶部系统菜单、任务栏托盘与原生右键菜单、Sidecar 伴生面板（含 Swarm 面板与 `plugin://` 子框架）、主进程原生弹窗（退出确认、WSL/SSH 提示、设备与 Passkey 选择等）、更新弹窗、加载动画、设置面板、插件与自定义项、新手引导及登录页。
-- **内容隔离**：代码编辑器、终端、消息正文、思考内容、文件路径/URI、表单输入值与 `<option>` 提交值保持英文原文，不由汉化引擎改写。
+- **汉化范围**：主界面、顶部系统菜单、任务栏托盘与原生右键菜单、内置 Sidecar 伴生面板（含 Swarm 面板，第三方插件面板与斜杠命令名保留原文）、主进程原生弹窗（退出确认、WSL/SSH 远程连接流程与配置校验、通行密钥扫码窗口、浏览器串流捕获、设备与 Passkey 选择等）、工具调用与折叠步骤标签、模型悬浮说明与运行中锁定提示、更新弹窗、加载动画、设置面板、新手引导及登录页。
+- **内容隔离**：代码编辑器、终端、消息正文、思考内容、字体图标、文件路径/URI、斜杠命令与第三方插件名称、表单输入值与 `<option>` 提交值保持英文原文，不由汉化引擎改写。
 
 ---
 
@@ -74,7 +74,7 @@ cd Antigravity2CN
 
 2. **自动检查汉化并启动（应对官方自动更新）**：
    Antigravity 内置静默自动更新器，退出客户端后可能自动替换 `resources/app.asar` 导致界面变回英文。建议平时双击 **`launch-antigravity.bat`**（或为其创建桌面快捷方式）来启动客户端：
-   - 客户端未运行且检测到汉化丢失（或缺少本版固定标记）时，会自动重新注入简体中文与固定英文品牌，修复成功后再启动 Antigravity。
+   - 客户端未运行且检测到汉化丢失、本地工具版本升级或本地词库/引擎已更新时，会自动重新注入简体中文与固定英文品牌，修复成功后再启动 Antigravity。
    - 若自动修复失败，启动器会**中止启动并报错**，避免直接启动未汉化版本；若检测到客户端已在运行，会跳过覆盖操作以防打断当前会话。
    - 终端调用示例（或仅检查状态不安装、不启动）：
      ```powershell
@@ -180,7 +180,7 @@ cd Antigravity2CN
 | `--huifu` | 卸载汉化，使用 `app.asar.bak` 恢复官方原版 |
 
 - **语言与品牌约束**：旧 `--sc` 仅作为无操作兼容参数接受；`--tw` 及其赋值形式均会被拒绝；不再提供品牌交互菜单，也不读取旧的隐藏或中文品牌偏好。旧汉化包若缺少当前标记（`/* ANTIGRAVITY PRIVATE LOCALE: zh-CN */` 与 `/* ANTIGRAVITY BRAND: Antigravity */`），Windows 自检会按需重新迁移处理。
-- 在开发或系统已装受支持 Node.js 的环境下，也可直接调用引擎：
+- 在开发或系统已装受支持 Node.js（Node 18 LTS 及以上）的环境下，Windows / macOS / Linux 均可直接调用引擎（Linux 原生支持自动探测安装目录、包装脚本、`.desktop`、`/proc` 进程与 XDG 缓存清理）：
   ```sh
   node localization_engine.js --install-dir "/path/to/Antigravity" --no-kill
   node localization_engine.js --huifu --install-dir "/path/to/Antigravity" --no-kill
@@ -315,7 +315,7 @@ docs/security/                                             固定版本的维护
 - **6. macOS 双击 `.command` 提示无法打开、没有执行权限，或提示无写入权限 / 拒绝 root？**
   - **执行权限**：在终端进入解压目录执行 `chmod +x install-cn.command restore-en.command update-cn.command scripts/run_macos.sh scripts/portable_runtime.sh`，或改用 `/bin/bash ./install-cn.command`。
   - **系统安全拦截**：在“系统设置 -> 隐私与安全性”中点击“仍要打开”。
-  - **权限不足或拒绝 root**：退出 `sudo`/root 会话，将应用复制到当前用户拥有的 `~/Applications/Antigravity.app` 后再运行；程序不会提权或修改系统应用目录所有权。
+  - **权限不足或拒绝 root**：退出 `sudo`/root 会话，将应用复制到当前用户拥有的 `~/Applications/Antigravity.app` 后再运行；若仍受 macOS TCC 限制，可在“系统设置 -> 隐私与安全性 -> App 管理”中允许当前终端应用后按 `Cmd+Q` 完全退出终端并重开重试。程序不会提权或修改系统应用目录所有权。
 
 - **7. 提示文件被占用或无法替换 `app.asar`？**
   请先保存工作并完全退出 Antigravity 及其托盘/后台进程，等待官方自动更新完成后，再带 `--no-kill` 重试；不要在官方更新解压写入过程中同时运行汉化。
@@ -338,6 +338,6 @@ docs/security/                                             固定版本的维护
 
 ## 项目上游与来源
 
-- 主要上游：[qqxpee/antigravity2-cn](https://github.com/qqxpee/antigravity2-cn)。本仓库从其 `f7a0c4ebe088917bdc5121ac9b3bbad1c89b6059` 独立导入，保留作者提交历史，并在此基础上选择性同步了截至 `1f4e9eabac0b4d531fd1acec910efded71dcb8ed` 的简体中文界面汉化与 MIT 许可更新后继续独立维护。
+- 主要上游：[qqxpee/antigravity2-cn](https://github.com/qqxpee/antigravity2-cn)。本仓库从其 `f7a0c4ebe088917bdc5121ac9b3bbad1c89b6059` 独立导入，保留作者提交历史，并在此基础上选择性同步了截至 `8ee9617838e7512acb915af06eb30fde5ee321a8` 的简体中文界面汉化、内容隔离与 MIT 许可更新后继续独立维护。
 - 词典来源致谢：[yiheng8023/antigravity-chinese](https://github.com/yiheng8023/antigravity-chinese)。感谢其开放的 MIT 协议词典成果，为上游早期版本及后续词条整合提供了重要基础。
 - 便携 Node.js 运行时：[Node.js](https://nodejs.org/)，使用官方固定版本；Windows 与 macOS 离线包中的 `.runtime/node-<版本>-<平台>-<架构>/LICENSE` 均保留 Node.js 原始许可证及第三方组件许可。

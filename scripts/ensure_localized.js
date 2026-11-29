@@ -15,9 +15,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const child_process = require('child_process');
+const { readAsarLayout } = require('../src/asar_patcher');
 
 const ROOT = path.resolve(__dirname, '..');
 const SIGNATURE_START = '/* --- ANTIGRAVITY CHINESE LOCALIZATION START --- */';
+const SIGNATURE_END = '/* --- ANTIGRAVITY CHINESE LOCALIZATION END --- */';
 const LOCALE_MARKER = '/* ANTIGRAVITY PRIVATE LOCALE: zh-CN */';
 const BRAND_MARKER = '/* ANTIGRAVITY BRAND: Antigravity */';
 
@@ -237,6 +239,30 @@ function isLocalized(asarPath) {
     return [SIGNATURE_START, LOCALE_MARKER, BRAND_MARKER].every(marker => body.includes(Buffer.from(marker)));
 }
 
+function buildExpectedInjectedBlock() {
+    const { generateJs } = require('../localization_engine');
+    return generateJs();
+}
+
+function isLocalizationCurrent(asarPath) {
+    try {
+        const layout = readAsarLayout(asarPath);
+        const preload = layout.files.get('dist/preload.js');
+        if (!preload || !preload.body) return false;
+        const text = preload.body.toString('utf8');
+        const startIdx = text.indexOf(SIGNATURE_START);
+        if (startIdx === -1) return false;
+        const endIdx = text.indexOf(SIGNATURE_END, startIdx);
+        if (endIdx === -1) {
+            return !text.slice(startIdx).includes('__agCnRuntimeStart');
+        }
+        const actualBlock = text.slice(startIdx, endIdx + SIGNATURE_END.length);
+        return actualBlock === buildExpectedInjectedBlock();
+    } catch (e) {
+        return false;
+    }
+}
+
 function pendingUpdate() {
     const dir = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'antigravity-updater', 'pending');
     return dir && fs.existsSync(dir) && fs.readdirSync(dir).some(f => /\.exe$/i.test(f)) ? dir : null;
@@ -291,6 +317,7 @@ function main(argv = process.argv.slice(2), deps = {}) {
     const localVersion = deps.localVersion !== undefined ? deps.localVersion : readLocalVersion(ROOT);
     let injectedVersion = localized ? getInjectedVersion(asarPath) : null;
     let needsUpgrade = Boolean(localized && injectedVersion && localVersion && compareSemver(localVersion, injectedVersion) > 0);
+    let upToDate = localized && !needsUpgrade && isLocalizationCurrent(asarPath);
     const logger = createLogger();
 
     let running;
@@ -302,8 +329,13 @@ function main(argv = process.argv.slice(2), deps = {}) {
     }
 
     const pending = pendingUpdate();
+    const statusText = !localized
+        ? '未汉化（可能已被官方自动更新覆盖）'
+        : (needsUpgrade
+            ? `已汉化 (v${injectedVersion})，本地工具已更新至 v${localVersion}`
+            : (upToDate ? '已汉化' : '已汉化（检测到本地词库或引擎已更新，需同步刷新）'));
     logger.log(`[检测] 安装目录: ${installDir}`);
-    logger.log(`[检测] 汉化状态: ${localized ? (needsUpgrade ? `已汉化 (v${injectedVersion})，本地工具已更新至 v${localVersion}` : '已汉化') : '未汉化（可能已被官方自动更新覆盖）'}`);
+    logger.log(`[检测] 汉化状态: ${statusText}`);
     logger.log(`[检测] 运行状态: ${running ? '正在运行' : '未运行'}`);
     if (pending) {
         logger.log(`[提示] 检测到已下载的官方更新包: ${pending}`);
@@ -311,7 +343,7 @@ function main(argv = process.argv.slice(2), deps = {}) {
     }
 
     let fixFailed = false;
-    if ((!localized || needsUpgrade) && parsed.fix) {
+    if ((!localized || !upToDate) && parsed.fix) {
         if (running) {
             logger.log('[跳过] Antigravity 正在运行，为避免强制关闭您的会话，本次不自动修复。请完全退出后再运行。');
         } else {
@@ -334,7 +366,8 @@ function main(argv = process.argv.slice(2), deps = {}) {
             localized = res.status === 0 && isLocalized(asarPath);
             injectedVersion = localized ? getInjectedVersion(asarPath) : null;
             needsUpgrade = Boolean(localized && injectedVersion && localVersion && compareSemver(localVersion, injectedVersion) > 0);
-            if (localized && !needsUpgrade) {
+            upToDate = localized && !needsUpgrade && isLocalizationCurrent(asarPath);
+            if (localized && upToDate) {
                 logger.log('[√] 汉化已恢复。');
             } else {
                 fixFailed = true;
@@ -355,7 +388,7 @@ function main(argv = process.argv.slice(2), deps = {}) {
         }
     }
 
-    return localized && !needsUpgrade ? 0 : 2;
+    return (localized && (upToDate || (!parsed.fix && parsed.launch))) ? 0 : 2;
 }
 
 if (require.main === module) {
@@ -377,6 +410,8 @@ module.exports = {
     compareSemver,
     getInjectedVersion,
     isLocalized,
+    buildExpectedInjectedBlock,
+    isLocalizationCurrent,
     launch,
     main
 };

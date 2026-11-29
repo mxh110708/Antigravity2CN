@@ -6,7 +6,7 @@ const os = require('node:os');
 const vm = require('node:vm');
 const childProcess = require('node:child_process');
 const { readAsarLayout, patchAsarArchive, validateAsarCandidate } = require('../src/asar_patcher');
-const { patchPreloadJs, patchUtilsJs, patchTrayJs, patchLoadingOverlayJs, patchMainProcessModule } = require('../src/main_patches');
+const { patchPreloadJs, patchUtilsJs, patchMenuJs, patchTrayJs, patchLoadingOverlayJs, patchMainProcessModule } = require('../src/main_patches');
 const { loadEngine } = require('./helpers/runtime-loader.cjs');
 
 const signature = '/* --- ANTIGRAVITY CHINESE LOCALIZATION START --- */';
@@ -701,4 +701,355 @@ test('main-process patches cover v2.35.1 remote disconnectedPage and signInCallb
     const cbSc = patchMainProcessModule('dist/remote/signInCallback.js', cbOrig);
     assert.match(cbSc, /您已成功完成身份验证。/);
     assert.match(cbSc, /登录未完成/);
+
+    const capOrig = `<title>Browser Stream Capture</title>\nconst err = 'Capture session failed';`;
+    const capSc = patchMainProcessModule('dist/browserStream/capturePage.js', capOrig);
+    assert.match(capSc, /<title>浏览器串流捕获<\/title>/);
+    assert.match(capSc, /'捕获会话失败'/);
+});
+
+test('checkSupportedNodeVersion rejects Node < 16 and accepts Node >= 16 (including 18.x without warnings)', () => {
+    const { checkSupportedNodeVersion } = require('../localization_engine');
+    assert.equal(typeof checkSupportedNodeVersion, 'function');
+    assert.equal(checkSupportedNodeVersion(), true);
+
+    const nodeDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'node');
+    const origError = console.error;
+    const origWarn = console.warn;
+    const errors = [];
+    const warnings = [];
+    console.error = (...args) => errors.push(args.join(' '));
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+        for (const oldVer of ['12.22.12', '14.21.3']) {
+            Object.defineProperty(process.versions, 'node', { value: oldVer, configurable: true });
+            assert.equal(checkSupportedNodeVersion(), false);
+            assert.ok(errors.some(msg => msg.includes(oldVer)));
+        }
+
+        Object.defineProperty(process.versions, 'node', { value: '16.20.2', configurable: true });
+        assert.equal(checkSupportedNodeVersion(), true);
+        assert.ok(warnings.some(msg => msg.includes('16.20.2')));
+
+        warnings.length = 0;
+        for (const okVer of ['18.20.3', '18.20.8']) {
+            Object.defineProperty(process.versions, 'node', { value: okVer, configurable: true });
+            assert.equal(checkSupportedNodeVersion(), true);
+        }
+        assert.equal(warnings.length, 0);
+    } finally {
+        console.error = origError;
+        console.warn = origWarn;
+        if (nodeDescriptor) {
+            Object.defineProperty(process.versions, 'node', nodeDescriptor);
+        }
+    }
+});
+
+test('compareNodeVersions and resolveCheckNode sort Node versions numerically and resolve current runtime', () => {
+    const { compareNodeVersions, resolveCheckNode } = require('../localization_engine');
+    const sorted = ['v8.17.0', 'v24.2.0', 'v14.21.3', 'v20.18.0'].sort(compareNodeVersions);
+    assert.deepEqual(sorted, ['v8.17.0', 'v14.21.3', 'v20.18.0', 'v24.2.0']);
+    assert.equal(resolveCheckNode(), process.execPath);
+});
+
+test('ensure_localized detects outdated injected preload payload and refreshes localization when --fix is set', t => {
+    const ensure = require('../scripts/ensure_localized');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ag2cn-outdated-'));
+    const prevAppData = process.env.APPDATA;
+    const prevXdg = process.env.XDG_CONFIG_HOME;
+    process.env.APPDATA = path.join(root, 'AppData');
+    process.env.XDG_CONFIG_HOME = path.join(root, 'AppData');
+    t.after(() => {
+        if (prevAppData === undefined) delete process.env.APPDATA; else process.env.APPDATA = prevAppData;
+        if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdg;
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    const fakeInstall = path.join(root, 'Antigravity');
+    const fakeRes = path.join(fakeInstall, 'resources');
+    fs.mkdirSync(fakeRes, { recursive: true });
+    fs.writeFileSync(path.join(fakeInstall, 'Antigravity.exe'), '');
+
+    const staleBlock = [
+        '/* --- ANTIGRAVITY CHINESE LOCALIZATION START --- */',
+        '/* ANTIGRAVITY PRIVATE LOCALE: zh-CN */',
+        '/* ANTIGRAVITY BRAND: Antigravity */',
+        '(() => { window.__agCnRuntimeStart = () => {}; const map = new Map(Object.entries({"Model":"模型"})); })();',
+        '/* --- ANTIGRAVITY CHINESE LOCALIZATION END --- */'
+    ].join('\n');
+    const asarPath = path.join(fakeRes, 'app.asar');
+    writeArchive(asarPath, { 'dist/preload.js': { body: '// base\n' + staleBlock } });
+
+    assert.equal(ensure.isLocalized(asarPath), true);
+    assert.equal(ensure.isLocalizationCurrent(asarPath), false);
+
+    // Status check without --fix returns 2 when payload is outdated; --launch without --fix still launches and returns 0
+    assert.equal(ensure.main([`--install-dir=${fakeInstall}`, '--brand-title=english'], {
+        platform: 'win32',
+        execFileSync: () => 'INFO: No tasks.\r\n'
+    }), 2);
+    let launchedWithoutFix = false;
+    assert.equal(ensure.main(['--launch', `--install-dir=${fakeInstall}`, '--brand-title=english'], {
+        platform: 'win32',
+        execFileSync: () => 'INFO: No tasks.\r\n',
+        spawn: () => {
+            launchedWithoutFix = true;
+            return { unref() {} };
+        }
+    }), 0);
+    assert.equal(launchedWithoutFix, true);
+
+    const freshBlock = ensure.buildExpectedInjectedBlock();
+    let reInjected = false;
+    let launched = false;
+    const code = ensure.main(['--fix', '--launch', `--install-dir=${fakeInstall}`, '--brand-title=english'], {
+        platform: 'win32',
+        execFileSync: () => 'INFO: No tasks.\r\n',
+        spawnSync: () => {
+            reInjected = true;
+            writeArchive(asarPath, { 'dist/preload.js': { body: '// base\n' + freshBlock } });
+            return { status: 0 };
+        },
+        spawn: () => {
+            launched = true;
+            return { unref() {} };
+        }
+    });
+    assert.equal(code, 0);
+    assert.equal(reInjected, true);
+    assert.equal(launched, true);
+    assert.equal(ensure.isLocalizationCurrent(asarPath), true);
+});
+
+test('Linux native support detects install dirs, wrappers, /proc PIDs, and XDG caches', t => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ag2cn-linux-support-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    const engine = require(path.join(repoRoot, 'localization_engine.js'));
+
+    const fakeInstall = path.join(root, 'opt', 'antigravity');
+    const fakeRes = path.join(fakeInstall, 'resources');
+    fs.mkdirSync(fakeRes, { recursive: true });
+    writeArchive(path.join(fakeRes, 'app.asar'), { 'dist/preload.js': { body: '// original' } });
+    const fakeBin = path.join(fakeInstall, 'antigravity');
+    fs.writeFileSync(fakeBin, '#!/bin/sh\n', 'utf8');
+
+    const wrapperPath = path.join(root, 'wrapper-antigravity');
+    const wrapperTarget = process.platform === 'win32' ? '/opt/antigravity-test' : fakeInstall;
+    fs.writeFileSync(wrapperPath, `#!/bin/bash\nAPP_DIR="${wrapperTarget}"\nexec "$APP_DIR/antigravity" "$@"\n`, 'utf8');
+    const wrapperDirs = engine.extractLinuxDirsFromWrapper(wrapperPath);
+    assert.ok(wrapperDirs.includes(wrapperTarget));
+
+    const desktopPath = path.join(root, 'antigravity.desktop');
+    fs.writeFileSync(desktopPath, `[Desktop Entry]\nName=Antigravity\nExec="${wrapperPath}" %U\n`, 'utf8');
+    const desktopDirs = engine.extractLinuxDirsFromDesktopFile(desktopPath);
+    assert.ok(desktopDirs.includes(wrapperTarget));
+
+    assert.equal(engine.resolveLinuxAppRoot(fakeRes), path.resolve(fakeInstall));
+    assert.equal(engine.findLinuxExecutable(fakeInstall), fakeBin);
+    assert.equal(engine.findLinuxExecutable(fakeRes), fakeBin);
+
+    if (process.platform === 'linux') {
+        assert.equal(engine.canRestartApp(fakeInstall), true);
+        assert.equal(engine.canRestartApp(path.join(root, 'empty-dir')), false);
+
+        const prevEnvDir = process.env.ANTIGRAVITY_INSTALL_DIR;
+        process.env.ANTIGRAVITY_INSTALL_DIR = fakeInstall;
+        t.after(() => {
+            if (prevEnvDir === undefined) delete process.env.ANTIGRAVITY_INSTALL_DIR;
+            else process.env.ANTIGRAVITY_INSTALL_DIR = prevEnvDir;
+        });
+        assert.equal(engine.detectInstallationDir(), path.resolve(fakeInstall));
+
+        const fakeProc = path.join(root, 'proc');
+        const otherInstall = path.join(root, 'other', 'antigravity');
+        fs.mkdirSync(otherInstall, { recursive: true });
+        const otherBin = path.join(otherInstall, 'antigravity');
+        fs.writeFileSync(otherBin, '', 'utf8');
+        fs.mkdirSync(path.join(fakeProc, '424242'), { recursive: true });
+        fs.mkdirSync(path.join(fakeProc, '424243'), { recursive: true });
+        fs.mkdirSync(path.join(fakeProc, '424244'), { recursive: true });
+        fs.symlinkSync(fakeBin, path.join(fakeProc, '424242', 'exe'));
+        fs.symlinkSync(otherBin, path.join(fakeProc, '424243', 'exe'));
+        fs.symlinkSync('/bin/sh', path.join(fakeProc, '424244', 'exe'));
+        assert.deepEqual(engine.findLinuxAppPids(fakeInstall, fakeProc), [424242]);
+        assert.deepEqual(engine.findLinuxAppPids(fakeRes, fakeProc), [424242]);
+
+        const fakeConfig = path.join(root, 'xdg-config');
+        const topCache = path.join(fakeConfig, 'Antigravity', 'Code Cache');
+        const partCache = path.join(fakeConfig, 'Antigravity', 'Partitions', 'hub-browser-1', 'Cache');
+        const lowerCache = path.join(fakeConfig, 'antigravity', 'GPUCache');
+        const keepData = path.join(fakeConfig, 'Antigravity', 'Partitions', 'hub-browser-1', 'Local Storage');
+        for (const d of [topCache, partCache, lowerCache, keepData]) {
+            fs.mkdirSync(d, { recursive: true });
+            fs.writeFileSync(path.join(d, 'dummy.bin'), 'x');
+        }
+        const prevXdg = process.env.XDG_CONFIG_HOME;
+        process.env.XDG_CONFIG_HOME = fakeConfig;
+        t.after(() => {
+            if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+            else process.env.XDG_CONFIG_HOME = prevXdg;
+        });
+        engine.cleanElectronCache();
+        assert.equal(fs.existsSync(topCache), false);
+        assert.equal(fs.existsSync(partCache), false);
+        assert.equal(fs.existsSync(lowerCache), false);
+        assert.equal(fs.existsSync(keepData), true);
+    }
+
+    const linuxRootScript = [
+        "const fs = require('fs');",
+        "Object.defineProperty(process, 'platform', { value: 'linux' });",
+        "Object.defineProperty(process, 'getuid', { value: () => 0, configurable: true });",
+        "fs.accessSync = () => { const e = new Error('denied'); e.code = 'EACCES'; throw e; };",
+        "const { ensureWritePermission } = require('./localization_engine');",
+        "process.stdout.write('RESULT=' + ensureWritePermission('/opt/antigravity/resources'));"
+    ].join('\n');
+    const linuxRootRes = childProcess.spawnSync(process.execPath, ['-e', linuxRootScript], { cwd: repoRoot, encoding: 'utf8' });
+    assert.equal(linuxRootRes.status, 0, linuxRootRes.stderr);
+    const linuxRootOut = `${linuxRootRes.stdout}\n${linuxRootRes.stderr}`;
+    assert.match(linuxRootOut, /RESULT=false/);
+    assert.doesNotMatch(linuxRootOut, /App 管理|Cmd\+Q/);
+});
+
+test('menu translation covers v2.35.1 View/Edit items (Reload, Substitutions, Speech)', () => {
+    const sample = [
+        "const electron_1 = { Menu: { setApplicationMenu(m) { this.applied = m; } } };",
+        "const menu = { items: [",
+        "  { label: 'View', submenu: { items: [{ label: 'Reload' }, { label: 'Force Reload' }] } },",
+        "  { label: 'Edit', submenu: { items: [",
+        "    { label: 'Substitutions', submenu: { items: [{ label: 'Smart Quotes' }, { label: 'Text Replacement' }] } },",
+        "    { label: 'Speech', submenu: { items: [{ label: 'Start Speaking' }, { label: 'Stop Speaking' }] } }",
+        "  ] } }",
+        "] };",
+        "electron_1.Menu.setApplicationMenu(menu);",
+        "module.exports = menu;"
+    ].join('\n');
+    const mod = { exports: {} };
+    vm.runInNewContext(patchMenuJs(sample), { module: mod, console: { log() {}, warn() {} } });
+    const out = [];
+    const walk = items => items.forEach(i => { out.push(i.label); if (i.submenu) walk(i.submenu.items); });
+    walk(mod.exports.items);
+    assert.deepEqual(out, ['视图', '重新加载', '强制重新加载', '编辑', '替换', '智能引号', '文本替换', '语音', '开始朗读', '停止朗读']);
+});
+
+test('main-process patches cover v2.35.1 SSH remote flow, passkey window and WSL messages', () => {
+    const { MAIN_PROCESS_PATCH_TARGETS } = require('../src/main_patches');
+    for (const rel of ['dist/remote/sshArgs.js', 'dist/remote/sshConnection.js', 'dist/remote/sshDestination.js', 'dist/remote/sshConfigHosts.js',
+        'dist/remote/sshBridge.js', 'dist/remote/sshErrorText.js', 'dist/wsl.js', 'dist/cablev2.js', 'dist/qrEncoder.js', 'dist/browserStream/capturePage.js']) {
+        assert.ok(MAIN_PROCESS_PATCH_TARGETS.includes(rel), `${rel} 必须列入主进程补丁目标`);
+    }
+
+    const argsSrc = [
+        "exports.LINUX_HOST_NEEDED = 'Antigravity needs a Linux host on x64 or arm64 with glibc 2.26 or newer.';",
+        'function describe(code, prompts) {',
+        '    switch (code) {',
+        "        case 'CONNECTION_FAILED':",
+        "            return `Couldn't connect to the SSH host. Check its name, your network and ssh config (e.g. a ProxyCommand), and that ssh to it works in a terminal${prompts === 'no' ? ' without a prompt' : ''}.`;",
+        "        case 'UNSUPPORTED_HOST':",
+        "            return `The SSH host isn't supported. ${exports.LINUX_HOST_NEEDED} Windows and macOS hosts aren't supported yet.`;",
+        '        default:',
+        "            return `Couldn't connect to the SSH host (${String(code)}).`;",
+        '    }',
+        '}',
+        'return describe;'
+    ].join('\n');
+    const describeSc = new Function('exports', patchMainProcessModule('dist/remote/sshArgs.js', argsSrc))({});
+    assert.equal(describeSc('CONNECTION_FAILED', 'yes'), '无法连接到 SSH 主机。请检查主机名、网络和 ssh 配置（例如 ProxyCommand），并确认在终端中可以用 ssh 连接到该主机。');
+    assert.equal(describeSc('UNSUPPORTED_HOST'), '不支持该 SSH 主机。Antigravity 需要使用 glibc 2.26 或更高版本、x64 或 arm64 架构的 Linux 主机。目前尚不支持 Windows 和 macOS 主机。');
+    assert.equal(describeSc('WEIRD'), '无法连接到 SSH 主机（WEIRD）。');
+
+    const connSrc = [
+        'function describeExit(code, signal, lastLine) {',
+        '    const how = signal ? `signal ${signal}` : `exit code ${code}`;',
+        '    return lastLine',
+        '        ? `ssh exited (${how}): ${(0, types_1.sanitizeRemoteText)(lastLine, 300)}`',
+        '        : `ssh exited (${how}).`;',
+        '}',
+        'function status(label) { return `Downloading the Antigravity server on ${label}…`; }',
+        'return { describeExit, status };'
+    ].join('\n');
+    const connPatched = patchMainProcessModule('dist/remote/sshConnection.js', connSrc);
+    const conn = new Function('types_1', connPatched)({ sanitizeRemoteText: s => s });
+    assert.equal(conn.describeExit(255, null, ''), 'ssh 已退出（退出代码 255）。');
+    assert.equal(conn.describeExit(null, 'SIGTERM', 'Connection reset'), 'ssh 已退出（信号 SIGTERM）：Connection reset');
+    assert.equal(conn.status('devbox'), '正在 devbox 上下载 Antigravity 服务器…');
+    assert.equal(patchMainProcessModule('dist/remote/sshConnection.js', connPatched), connPatched, '重复应用不得再改动');
+
+    const cfgSrc = [
+        'const invalid = (problem) => new Error(`The SSH config file ${problem}`);',
+        'const NOT_CONFIG = "isn\'t an SSH config file";',
+        "const CHOOSE_CONFIG = 'Choose a file of ssh settings, such as ~/.ssh/config.';",
+        'const notConfig = (why) => ({ what: NOT_CONFIG, why, fix: CHOOSE_CONFIG });',
+        'const BINARY = notConfig("it\'s a binary file");',
+        'function describeSshConfigProblem(file, { what, why, fix }) {',
+        '    return `${file} ${what}: ${why}. ${fix}`;',
+        '}',
+        "const shown = 'cfg';",
+        "return [describeSshConfigProblem('/bin/ls', BINARY), invalid(`must be an absolute path (got ${shown}).`).message, invalid(`${shown} doesn't exist or can't be read.`).message];"
+    ].join('\n');
+    assert.deepEqual(new Function(patchMainProcessModule('dist/remote/sshConfigHosts.js', cfgSrc))(), [
+        '/bin/ls 不是 SSH 配置文件：这是二进制文件。请选择 ssh 配置文件，例如 ~/.ssh/config。',
+        'SSH 配置文件必须是绝对路径（当前为 cfg）。',
+        'SSH 配置文件（cfg）不存在或无法读取。'
+    ]);
+
+    const errSrc = [
+        "function logPath() { return '/tmp/main.log'; }",
+        'function codeAndLogs(err) { return `Error code: ${err.code}\\nLogs: ${logPath()}`; }',
+        'function detailOf(err, label) { const text = err.message; return err.reportedByRemote ? `${label} reported: ${text}` : text; }',
+        'return { codeAndLogs, detailOf };'
+    ].join('\n');
+    const errSc = new Function(patchMainProcessModule('dist/remote/sshErrorText.js', errSrc))();
+    assert.equal(errSc.codeAndLogs({ code: 'UNKNOWN' }), '错误代码：UNKNOWN\n日志：/tmp/main.log');
+    assert.equal(errSc.detailOf({ reportedByRemote: true, message: 'disk full' }, 'devbox'), 'devbox 报告：disk full');
+
+    const rm = patchMainProcessModule('dist/remote/remoteManager.js', [
+        "title: 'Could not restart the SSH server',",
+        "this.reportError(err, entry.label, 'Could not restart the SSH server', win);",
+        "this.reportError(err, entry.label, 'Could not stop the SSH server', win);",
+        "this.reportError(err, entry.label, 'Sign-in failed', win);",
+        "throw new types_1.RemoteError('CANCELLED', 'Connection cancelled.');"
+    ].join('\n'));
+    assert.equal(rm.split('无法重启 SSH 服务器').length - 1, 2);
+    for (const zh of ["'无法停止 SSH 服务器'", "'登录失败'", "'连接已取消。'"]) assert.ok(rm.includes(zh), zh);
+
+    const wslMain = patchMainProcessModule('dist/main.js', 'const msg = `Failed to install the server into WSL distro "${WSL_DISTRO}":\\n${err.message}`;');
+    assert.ok(wslMain.includes('`无法将服务器安装到 WSL 发行版“${WSL_DISTRO}”：\\n${err.message}`'));
+    const cable = patchMainProcessModule('dist/cablev2.js', "<html lang=\"en\"><title>Passkeys</title> updateStatus('Connecting to your device…')");
+    assert.equal(cable, "<html lang=\"en\"><title>通行密钥</title> updateStatus('正在连接到您的设备…')");
+});
+
+test('patchMenuJs translates Unicode ellipsis, Reload, Speech, Fullscreen and Window menu items', () => {
+    const menuOrig = "electron_1.Menu.setApplicationMenu(menu);";
+    const patched = patchMenuJs(menuOrig);
+    const menuObj = {
+        items: [
+            { label: 'Settings…' },
+            { label: 'Check for Updates…' },
+            { label: 'Reload' },
+            { label: 'Force Reload' },
+            { label: 'Speech', submenu: { items: [{ label: 'Start Speaking' }, { label: 'Stop Speaking' }] } },
+            { label: 'Toggle Fullscreen' },
+            { label: 'Enter Full Screen' },
+            { label: 'Emoji & Symbols' }
+        ]
+    };
+    const ctx = {
+        menu: menuObj,
+        electron_1: { Menu: { setApplicationMenu() {} } }
+    };
+    vm.runInNewContext(patched, ctx);
+    assert.equal(menuObj.items[0].label, '设置...');
+    assert.equal(menuObj.items[1].label, '检查更新...');
+    assert.equal(menuObj.items[2].label, '重新加载');
+    assert.equal(menuObj.items[3].label, '强制重新加载');
+    assert.equal(menuObj.items[4].label, '语音');
+    assert.equal(menuObj.items[4].submenu.items[0].label, '开始朗读');
+    assert.equal(menuObj.items[4].submenu.items[1].label, '停止朗读');
+    assert.equal(menuObj.items[5].label, '切换全屏');
+    assert.equal(menuObj.items[6].label, '进入全屏');
+    assert.equal(menuObj.items[7].label, '表情与符号');
 });
