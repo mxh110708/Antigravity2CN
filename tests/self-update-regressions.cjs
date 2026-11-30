@@ -519,3 +519,40 @@ test('self_update rejects macOS root and effective-root sessions before loading 
         assert.throws(() => vm.runInNewContext(src, ctx), /macOS.*root/);
     }
 });
+
+test('self_update and version readers tolerate UTF-8 BOM in build-info.json and rewrite it BOM-free', t => {
+    const work = tempDir(t, 'ag-bom-');
+    const localProject = path.join(work, 'portable-1.1.3');
+    const remoteSource = path.join(work, 'release-1.1.5');
+    const payloadOut = path.join(work, 'payload-dist');
+
+    createSyntheticProject(localProject, '1.1.3', { Settings: '设置' });
+    // Remove package.json to mirror real Windows portable packages, and prepend UTF-8 BOM to build-info.json.
+    fs.unlinkSync(path.join(localProject, 'package.json'));
+    const buildInfoPath = path.join(localProject, 'build-info.json');
+    const rawInfo = fs.readFileSync(buildInfoPath, 'utf8');
+    fs.writeFileSync(buildInfoPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(rawInfo, 'utf8')]));
+
+    assert.equal(updater.readLocalState(localProject).version, '1.1.3');
+    assert.equal(ensure.readLocalVersion(localProject), '1.1.3');
+
+    createSyntheticProject(remoteSource, '1.1.5', { Settings: '设置', Updated: '已更新' });
+    const built = buildPayload({ projectRoot: remoteSource, outputDir: payloadOut, sourceCommit: 'eeee5555' });
+    const applied = updater.verifyAndApplyPayload({
+        projectRoot: localProject,
+        zipBuffer: fs.readFileSync(built.archivePath),
+        sha256Text: fs.readFileSync(built.shaPath, 'utf8'),
+        expectedVersion: '1.1.5',
+    });
+
+    assert.equal(applied.previousVersion, '1.1.3');
+    assert.equal(applied.version, '1.1.5');
+    const rewrittenBytes = fs.readFileSync(buildInfoPath);
+    assert.notEqual(rewrittenBytes[0], 0xef, 'Rewritten build-info.json must not start with UTF-8 BOM');
+    assert.equal(JSON.parse(rewrittenBytes.toString('utf8')).version, '1.1.5');
+
+    // Guard Windows packager script against PowerShell 5.1 Set-Content -Encoding UTF8 BOM regression.
+    const winBuildScript = fs.readFileSync(path.join(repo, 'scripts/build_windows_package.ps1'), 'utf8');
+    assert.doesNotMatch(winBuildScript, /Set-Content[^\r\n]*build-info\.json[^\r\n]*-Encoding\s+UTF8/i);
+    assert.match(winBuildScript, /UTF8Encoding\(\$false\)/);
+});

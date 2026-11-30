@@ -203,7 +203,7 @@ function readLocalVersion(rootDir = ROOT) {
         const filePath = path.join(rootDir, rel);
         if (!fs.existsSync(filePath)) continue;
         try {
-            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
             const v = String(parsed && parsed.version || '').trim().replace(/^v/i, '');
             if (/^\d+\.\d+\.\d+$/.test(v)) return v;
         } catch (_e) {}

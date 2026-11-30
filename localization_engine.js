@@ -128,7 +128,7 @@ function loadDictionary() {
         const filePath = path.join(dictsDir, file);
         try {
             const fileContent = fs.readFileSync(filePath, 'utf-8');
-            const data = JSON.parse(fileContent);
+            const data = JSON.parse(fileContent.replace(/^\uFEFF/, ''));
             for (const [k, v] of Object.entries(data)) {
                 const normK = normalizeText(k);
                 if (normK) totalMap[normK] = v;
@@ -150,7 +150,7 @@ function readToolVersion(rootDir = __dirname) {
         const filePath = path.join(rootDir, rel);
         if (!fs.existsSync(filePath)) continue;
         try {
-            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
             const v = String(parsed && parsed.version || '').trim().replace(/^v/i, '');
             if (/^\d+\.\d+\.\d+$/.test(v)) return v;
         } catch (_e) {}

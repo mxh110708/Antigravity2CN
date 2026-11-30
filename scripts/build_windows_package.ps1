@@ -48,7 +48,8 @@ if ($pkgVersion -notmatch '^\d+\.\d+\.\d+$') {
     throw "Missing or invalid version in package.json: $pkgVersion"
 }
 $metadata = [ordered]@{ platform = 'windows'; version = $pkgVersion; launcherVersion = 1; sourceCommit = $SourceCommit; architecture = $Architecture; nodeVersion = (Get-Content -LiteralPath (Join-Path $scripts 'node-runtime.json') -Raw | ConvertFrom-Json).version }
-$metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'build-info.json') -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $stage 'build-info.json'), (($metadata | ConvertTo-Json) + "`n"), $utf8NoBom)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
 $hash = Get-RuntimeFileSha256 $archive

@@ -86,6 +86,10 @@ jobs:
           if ($macLeaks) {
             throw "Unexpected macOS scripts in Windows package: $($macLeaks.FullName -join ', ')"
           }
+          $buildInfoBytes = [IO.File]::ReadAllBytes((Join-Path $package 'build-info.json'))
+          if ($buildInfoBytes.Length -ge 3 -and $buildInfoBytes[0] -eq 0xEF -and $buildInfoBytes[1] -eq 0xBB -and $buildInfoBytes[2] -eq 0xBF) {
+            throw 'build-info.json must not contain a UTF-8 BOM.'
+          }
           if ($env:PACKAGE_ARCH -eq 'x64') {
             $env:PATH = "$env:SystemRoot\System32"
             . ./scripts/portable_runtime.ps1
@@ -93,6 +97,8 @@ jobs:
             $node = Get-PortableNode -ProjectRoot $package -Architecture x64 -Offline
             & $node --version
             if ($LASTEXITCODE -ne 0) { throw 'Bundled runtime failed.' }
+            & $node -e 'const u = require(process.argv[1]); const s = u.readLocalState(process.argv[2]); if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(s.version) || s.version === ''0.0.0'') { console.error(s.version); process.exit(1); } console.log(s.version);' (Join-Path $package 'scripts/self_update.js') $package
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged self_update failed to read build-info.json.' }
             & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$package/scripts/run_windows.ps1" runtime
             if ($LASTEXITCODE -ne 0) { throw 'Packaged launcher failed.' }
           }

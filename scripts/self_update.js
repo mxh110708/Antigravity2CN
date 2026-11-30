@@ -55,6 +55,10 @@ function sha256Hex(buf) {
     return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function parseJsonText(text) {
+    return JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
+}
+
 function compareSemver(a, b) {
     const pa = String(a || '').trim().replace(/^v/i, '').split('.').map(n => parseInt(n, 10));
     const pb = String(b || '').trim().replace(/^v/i, '').split('.').map(n => parseInt(n, 10));
@@ -85,7 +89,7 @@ function readLocalState(projectRoot = ROOT) {
     const buildInfoPath = path.join(projectRoot, 'build-info.json');
     if (fs.existsSync(buildInfoPath)) {
         try {
-            const info = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+            const info = parseJsonText(fs.readFileSync(buildInfoPath, 'utf8'));
             if (info && typeof info === 'object') {
                 const v = normalizeSemver(info.version);
                 if (v) version = v;
@@ -102,7 +106,7 @@ function readLocalState(projectRoot = ROOT) {
         const pkgPath = path.join(projectRoot, 'package.json');
         if (fs.existsSync(pkgPath)) {
             try {
-                const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+                const pkg = parseJsonText(fs.readFileSync(pkgPath, 'utf8'));
                 const v = normalizeSemver(pkg && pkg.version);
                 if (v) version = v;
             } catch (_e) {}
@@ -113,7 +117,7 @@ function readLocalState(projectRoot = ROOT) {
         const rtPath = path.join(projectRoot, 'scripts', 'node-runtime.json');
         if (fs.existsSync(rtPath)) {
             try {
-                const rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
+                const rt = parseJsonText(fs.readFileSync(rtPath, 'utf8'));
                 if (typeof rt.version === 'string') nodeVersion = rt.version;
             } catch (_e) {}
         }
@@ -176,7 +180,7 @@ function loadConfig(configPath = getConfigPath()) {
     const base = defaultConfig();
     if (!fs.existsSync(configPath)) return base;
     try {
-        const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        const raw = parseJsonText(fs.readFileSync(configPath, 'utf8'));
         if (!raw || typeof raw !== 'object') return base;
         if (['off', 'prompt', 'auto'].includes(raw.autoUpdate)) {
             base.autoUpdate = raw.autoUpdate;
@@ -700,7 +704,7 @@ function verifyAndApplyPayload(options) {
     if (!manifestBuf) {
         throw new Error('更新包缺少 payload-manifest.json。');
     }
-    const manifest = JSON.parse(manifestBuf.toString('utf8'));
+    const manifest = parseJsonText(manifestBuf.toString('utf8'));
     if (!manifest || manifest.formatVersion !== 1 || !isValidSemver(manifest.version) || !manifest.files || typeof manifest.files !== 'object') {
         throw new Error('更新包 payload-manifest.json 格式无效。');
     }
@@ -800,7 +804,7 @@ function verifyAndApplyPayload(options) {
                 writeFileAtomic(livePath, filesMap.get(relPath));
             }
             if (hadBuildInfo) {
-                const currentInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+                const currentInfo = parseJsonText(fs.readFileSync(buildInfoPath, 'utf8'));
                 currentInfo.version = remoteVersion;
                 if (manifest.sourceCommit) currentInfo.sourceCommit = manifest.sourceCommit;
                 currentInfo.updatedAt = new Date().toISOString();
@@ -857,7 +861,7 @@ async function fetchLatestRelease(options = {}) {
         _rejectUnauthorized: options._rejectUnauthorized,
         _ca: options._ca,
     });
-    const release = JSON.parse(body.toString('utf8'));
+    const release = parseJsonText(body.toString('utf8'));
     const version = normalizeSemver(release && release.tag_name);
     if (!version) {
         throw new Error(`远端 Release 标签不是有效的语义化版本: ${release && release.tag_name}`);
