@@ -1128,17 +1128,6 @@
         [/^(.+?): context deadline exceeded$/i, (m, prefix) => prefix + (": 请求超时 (context deadline exceeded)")],
         [/^(.+?): i\/o timeout$/i, (m, prefix) => prefix + (": I/O 超时 (i/o timeout)")],
 
-        // 远程 MCP 通用描述句式
-        [/^The (.+?) remote MCP server lets you access and run (.+?) tools to (.+)$/i, (m, name, tools, purpose) => name + (" 远程 MCP 服务器可让您访问并运行 ") + tools + (" 工具，用于 ") + purpose],
-        [/^The (.+?) remote MCP server lets you manage (.+) resources\.?$/i, (m, name, res) => name + (" 远程 MCP 服务器可让您管理 ") + res + (" 资源。")],
-        [/^The (.+?) remote MCP server (allows you to|lets you) (.+)$/i, (m, name, verb, rest) => {
-            const text = rest.replace(/enroll projects/gi, "注册项目")
-                             .replace(/generate audit and scope reports/gi, "生成审计与范围报告")
-                             .replace(/check resource enrollment statuses/gi, "检查资源注册状态")
-                             .replace(/in the (.+?) region/gi, (rm, r) => ("在 " + r + " 区域"));
-            return name + (" 远程 MCP 服务器允许您 ") + text;
-        }],
-
         // 反馈、思考状态、浏览器安全警告与步骤汇总
         [/^Send feedback as(\s+(.+))?$/i, (m, p1, email) => email ? ("以 " + email + (" 身份发送反馈")) : ("以如下身份发送反馈：")],
         [/^(Thought|Thinking|Worked) for\s+(.+)$/i, (m, verb, rest) => {

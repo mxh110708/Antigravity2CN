@@ -1393,3 +1393,54 @@ test('turn indicator hover attachments, counter, and command exit codes translat
     assert.equal(w.document.getElementById('lc-folder').textContent, 'folder');
     assert.equal(w.document.getElementById('lc-drive').textContent, 'drive');
 });
+
+test('marketplace category headers and summaries translate while individual plugin and MCP descriptions stay in English', async t => {
+    const html = `
+      <div>
+        <section>
+          <h2 id="cat-ws">Google Workspace</h2>
+          <p id="cat-ws-desc">Connect to Google Workspace, including Docs, Sheets, Slides, Drive, Calendar, and Gmail.</p>
+          <p id="plug-docs">Read, draft, and edit docs.</p>
+          <p id="plug-sheets">Read, write, and format spreadsheets.</p>
+          <p id="plug-slides">Read, edit, and export presentations.</p>
+          <p id="plug-drive">Search, upload, download, and share files.</p>
+          <p id="plug-cal">Check availability, schedule events, and RSVP.</p>
+        </section>
+        <section>
+          <h2 id="cat-google">Build with Google</h2>
+          <p id="cat-google-desc">Build on Google's developer platforms, including Android, Chrome, Gemini, and Google Cloud.</p>
+          <p id="plug-cdt">Reliable automation, in-depth debugging, and performance analysis in Chrome using Chrome DevTools and Puppeteer</p>
+          <p id="plug-android">Core tools and knowledge required to develop for Android.</p>
+          <p id="plug-firebase">Prototype, build &amp; run modern apps that users love with Firebase's backend, AI, and operational infrastructure.</p>
+          <p id="plug-sdk">Using the Google Antigravity Python SDK to build AI agents</p>
+          <p id="plug-remote-mcp">The AlloyDB for PostgreSQL remote MCP server lets you access and run AlloyDB tools to manage clusters.</p>
+        </section>
+        <section>
+          <h2 id="cat-design">Design, Creative &amp; Media</h2>
+          <p id="cat-design-desc">Design, creative, and media tools.</p>
+          <h2 id="cat-more">More Plugins</h2>
+          <p id="cat-more-desc">Explore other marketplace customizations</p>
+        </section>
+      </div>
+    `;
+    const w = await fixture(t, html);
+    assert.equal(w.document.getElementById('cat-ws').textContent, 'Google Workspace');
+    assert.equal(w.document.getElementById('cat-ws-desc').textContent, '连接 Google Workspace，涵盖 Docs、Sheets、Slides、Drive、Calendar 与 Gmail。');
+    assert.equal(w.document.getElementById('cat-google').textContent, '基于 Google 构建');
+    assert.equal(w.document.getElementById('cat-google-desc').textContent, '基于 Google 开发者平台进行构建，包括 Android、Chrome、Gemini 和 Google Cloud。');
+    assert.equal(w.document.getElementById('cat-design').textContent, '设计、创意与多媒体');
+    assert.equal(w.document.getElementById('cat-design-desc').textContent, '设计、创意与多媒体创作工具。');
+    assert.equal(w.document.getElementById('cat-more').textContent, '更多插件');
+    assert.equal(w.document.getElementById('cat-more-desc').textContent, '探索其他市场自定义项');
+
+    assert.equal(w.document.getElementById('plug-docs').textContent, 'Read, draft, and edit docs.');
+    assert.equal(w.document.getElementById('plug-sheets').textContent, 'Read, write, and format spreadsheets.');
+    assert.equal(w.document.getElementById('plug-slides').textContent, 'Read, edit, and export presentations.');
+    assert.equal(w.document.getElementById('plug-drive').textContent, 'Search, upload, download, and share files.');
+    assert.equal(w.document.getElementById('plug-cal').textContent, 'Check availability, schedule events, and RSVP.');
+    assert.equal(w.document.getElementById('plug-cdt').textContent, 'Reliable automation, in-depth debugging, and performance analysis in Chrome using Chrome DevTools and Puppeteer');
+    assert.equal(w.document.getElementById('plug-android').textContent, 'Core tools and knowledge required to develop for Android.');
+    assert.equal(w.document.getElementById('plug-firebase').textContent, "Prototype, build & run modern apps that users love with Firebase's backend, AI, and operational infrastructure.");
+    assert.equal(w.document.getElementById('plug-sdk').textContent, 'Using the Google Antigravity Python SDK to build AI agents');
+    assert.equal(w.document.getElementById('plug-remote-mcp').textContent, 'The AlloyDB for PostgreSQL remote MCP server lets you access and run AlloyDB tools to manage clusters.');
+});
