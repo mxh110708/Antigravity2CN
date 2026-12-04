@@ -750,7 +750,7 @@ function install20(resourcesDir, noKill = false) {
             ['dist/menu.js', content => patchMenuJs(content)],
             ['dist/tray.js', content => patchTrayJs(content)],
             ['dist/loadingOverlay.js', content => patchLoadingOverlayJs(content)],
-            ['dist/updater.js', content => patchUpdaterJs(content)],
+            ['dist/updater.js', content => patchUpdaterJs(content, process.platform === 'win32' ? { repoRoot: __dirname, nodePath: process.execPath } : null)],
             ...MAIN_PROCESS_PATCH_TARGETS.map(relPath => [relPath, content => patchMainProcessModule(relPath, content)])
         ]);
 
@@ -998,7 +998,8 @@ function main() {
                 const exePath = path.join(installDir, 'Antigravity.exe');
                 const child = child_process.spawn(exePath, [], {
                     detached: true,
-                    stdio: 'ignore'
+                    stdio: 'ignore',
+                    cwd: installDir
                 });
                 child.unref();
                 console.log("[启动] 客户端启动成功！");

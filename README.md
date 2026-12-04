@@ -18,7 +18,7 @@
 | 开发测试环境 | 使用锁定的 `jsdom` 开发依赖；Windows 可用 `scripts/dev.ps1` 准备项目内开发工具链，macOS / Linux 使用 Node.js `^22.22.2`、`^24.15.0` 或 `>=26.0.0` |
 
 > [!NOTE]
-> 现有词典与回归用例包含上游 v2.35.1 相关界面。客户端每次升级都可能调整模块结构和注入位置，版本号相近也不等于已经验证兼容。
+> 现有词典与回归用例包含上游 v2.38.0 相关界面。客户端每次升级都可能调整模块结构和注入位置，版本号相近也不等于已经验证兼容。
 
 - **汉化范围**：主界面、顶部系统菜单、任务栏托盘与原生右键菜单、内置 Sidecar 伴生面板（含 Swarm 面板，第三方插件面板与斜杠命令名保留原文）、市场大类别标题与大类别简介（各个具体插件与 MCP 服务器的说明文案统一保留英文原文，避免随插件频繁更新产生中英混杂）、主进程原生弹窗（退出确认、WSL/SSH 远程连接流程与配置校验、通行密钥扫码窗口、浏览器串流捕获、设备与 Passkey 选择等）、工具调用与折叠步骤标签、模型悬浮说明与运行中锁定提示、更新弹窗、加载动画、设置面板、新手引导及登录页。
 - **内容隔离**：代码编辑器、终端、消息正文、思考内容、字体图标、文件路径/URI、斜杠命令与第三方插件名称及说明、表单输入值与 `<option>` 提交值保持英文原文，不由汉化引擎改写。
@@ -72,16 +72,18 @@ cd Antigravity2CN
    ```
    自动探测依次检查环境变量（`ANTIGRAVITY_INSTALL_DIR` / `ANTIGRAVITY_HOME`）、卸载注册表和常见安装路径；探测失败时可传入客户端根目录、其 `resources` 目录或 `app.asar` 文件路径。
 
-2. **自动检查汉化并启动（应对官方自动更新）**：
-   Antigravity 内置静默自动更新器，退出客户端后可能自动替换 `resources/app.asar` 导致界面变回英文。建议平时双击 **`launch-antigravity.bat`**（或为其创建桌面快捷方式）来启动客户端：
-   - 客户端未运行且检测到汉化丢失、本地工具版本升级或本地词库/引擎已更新时，会自动重新注入简体中文与固定英文品牌，修复成功后再启动 Antigravity。
-   - 若自动修复失败，启动器会**中止启动并报错**，避免直接启动未汉化版本；若检测到客户端已在运行，会跳过覆盖操作以防打断当前会话。
-   - 终端调用示例（或仅检查状态不安装、不启动）：
-     ```powershell
-     & '.\launch-antigravity.bat' --install-dir "C:\Path\To\Antigravity"
-     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_windows.ps1 check --install-dir "C:\Path\To\Antigravity"
-     ```
-   - 自检启动器退出码：`0` 已汉化或修复成功；`2` 未汉化且未修复；`1` 参数、检测或修复出错。
+2. **更新后无感自动恢复与自检启动（应对官方自动更新）**：
+   Antigravity 内置 `electron-updater`（NSIS）自动更新器，更新时会整包替换 `resources/app.asar`。本工具在 Windows 下提供双层保障：
+   - **内置更新自愈钩子（默认启用，零常驻进程）**：运行 `install-cn.bat` 时会自动向 `dist/updater.js` 注入轻量钩子。当客户端执行官方更新（如点击“重启以更新”）时，钩子仅在更新瞬间按需拉起一次性后台任务（`scripts/ensure_localized.js --after-update`），等待 NSIS 落盘完成后自动以 `--no-kill` 重新注入简体中文汉化并拉起新版客户端，随后立即退出（平时 **0 常驻进程、0 开机自启项**；日志位于 `%APPDATA%\Antigravity2CN\after-update.log`；卸载还原英文时钩子随备份一并清除）。
+   - **自检启动器兜底（`launch-antigravity.bat`）**：也可直接双击 **`launch-antigravity.bat`**（或为其创建桌面快捷方式）启动客户端：
+     - 客户端未运行且检测到汉化丢失、本地工具版本升级或本地词库/引擎已更新时，会自动重新注入简体中文与固定英文品牌，修复成功后再启动 Antigravity。
+     - 若自动修复失败，启动器会**中止启动并报错**，避免直接启动未汉化版本；若检测到客户端已在运行，会跳过覆盖操作以防打断当前会话。
+     - 终端调用示例（或仅检查状态不安装、不启动）：
+       ```powershell
+       & '.\launch-antigravity.bat' --install-dir "C:\Path\To\Antigravity"
+       powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_windows.ps1 check --install-dir "C:\Path\To\Antigravity"
+       ```
+     - 自检启动器退出码：`0` 已汉化或修复成功；`2` 未汉化且未修复；`1` 参数、检测或修复出错。
 
 3. **卸载汉化并还原官方英文**：
    完全退出客户端后，双击运行 **`restore-en.bat`**（或带参数运行）：
@@ -200,8 +202,8 @@ cd Antigravity2CN
 3. **进程释放与多级字节码缓存清理**：
    安装前按阶段安全释放文件锁；完成后清理 `Antigravity` / `Antigravity IDE` 及其 `Partitions/hub-browser-*` 等分区的 `Cache`、`Code Cache`、`GPUCache` 等目录，防止新旧字节码缓存冲突。
 4. **精准注入与内容隔离**：
-   - `src/preload_runtime.js` 使用 `WeakMap` / `WeakSet`、微任务合批 `MutationObserver` 与 Shadow DOM 穿透动态翻译界面，通过安全序列化加载词典，同时严格隔离编辑器（Monaco/CodeMirror/Lexical）、终端、用户消息、AI 回复、文件路径、`contenteditable` 与表单输入/选项值。
-   - `src/main_patches.js` 注入 Sidecar 子框架校验钩子（`utils.js`）、顶部菜单（`menu.js`）、托盘菜单（`tray.js`）、加载页（`loadingOverlay.js`）、更新弹窗（`updater.js`）及主进程原生弹窗。
+   - `src/preload_runtime.js` 使用 `WeakMap` / `WeakSet`、有界短文本扫描、LRU 查表缓存、微任务合批 `MutationObserver`（含祖先剪枝）与 Shadow DOM 穿透动态翻译界面，通过安全序列化加载词典，同时严格隔离编辑器（Monaco/CodeMirror/Lexical）、终端、用户消息、AI 回复、文件路径、`contenteditable` 与表单输入/选项值。
+   - `src/main_patches.js` 注入 Sidecar 子框架校验钩子（`utils.js`）、顶部菜单（`menu.js`）、托盘菜单（`tray.js`）、加载页（`loadingOverlay.js`）、更新弹窗及 Windows 按需更新自愈钩子（`updater.js`）与主进程原生弹窗。
 5. **便携运行时与边界控制**：
    - 运行时仅缓存在项目 `.runtime/` 内，只提取 `node`（Windows 为 `node.exe`）与 `LICENSE`，每次运行前验证文件非符号链接/重解析点且 SHA-256 精确匹配；损坏或校验失败立即停止，不会回退调用系统 `PATH` 中的其他 Node.js。
    - 启动便携运行时前在子进程中清除 `NODE_OPTIONS` 与 `NODE_PATH`，避免继承外部预加载脚本或模块路径。
@@ -255,7 +257,7 @@ cd Antigravity2CN
 
 ### 可选开发诊断工具（谨慎使用）
 
-`scripts/dev_tool.js` 可在明确需要排查界面文案或 MCP 目录变化时，直连本机正在运行的 Antigravity `language_server`（如 `scan-ui`、`dump-mcp`、`search`、`slice`）。它**不是安装必需组件**，也不在回归测试或 CI 中执行。其命令会读取本地运行会话（`port` 命令会输出 CSRF 令牌），请勿将未脱敏的输出、会话信息或 `scratch/` 目录上传至仓库。
+`scripts/dev_tool.js` 可在明确需要排查界面文案或插件/MCP 市场目录变化时，直连本机正在运行的 Antigravity `language_server` 或本地市场缓存（如 `scan-ui`、`scan-marketplace`、`search`、`slice`）。它**不是安装必需组件**，也不在回归测试或 CI 中执行。其命令会读取本地运行会话（`port` 命令会输出 CSRF 令牌），请勿将未脱敏的输出、会话信息或 `scratch/` 目录上传至仓库。
 
 ---
 
@@ -324,7 +326,7 @@ docs/security/                                             固定版本的维护
   请先保存工作并完全退出 Antigravity 及其托盘/后台进程，等待官方自动更新完成后，再带 `--no-kill` 重试；不要在官方更新解压写入过程中同时运行汉化。
 
 - **8. 客户端自动更新后汉化失效，或 macOS 汉化后无法自动升级？**
-  - **Windows**：客户端内置 `electron-updater`（NSIS）会在退出时静默安装并整包覆盖 `resources/app.asar`，导致变回英文；使用 `launch-antigravity.bat` 启动即可自动自检并补回汉化，或完全退出后重跑 `install-cn.bat`。
+  - **Windows**：客户端内置 `electron-updater`（NSIS）更新时会覆盖 `resources/app.asar`。安装汉化时已自动注入按需更新自愈钩子，官方更新完成后会自动重新注入简体中文并拉起新版（日志见 `%APPDATA%\Antigravity2CN\after-update.log`）；如手动下载 `.exe` 覆盖安装，使用 `launch-antigravity.bat` 启动或完全退出后重跑 `install-cn.bat` 即可恢复。
   - **macOS**：因本地 ad-hoc 重签名后应用包的 designated requirement 退化为当前包 `cdhash`，`Squirrel.framework` 校验官方更新包会失败（`did not pass validation`），版本会停留在旧版且不会自动变回英文。如需升级，请先完全退出客户端，前往 [antigravity.google/download](https://antigravity.google/download) 手动下载最新版 DMG 覆盖替换 `~/Applications/Antigravity.app`，再重跑 `install-cn.command`。
   - 若新版本客户端调整了注入点或新增英文文案，可收集客户端版本号与控制台告警（先脱敏路径与会话信息），在隔离环境下更新词典/补丁并补充测试。
 
@@ -341,6 +343,6 @@ docs/security/                                             固定版本的维护
 
 ## 项目上游与来源
 
-- 主要上游：[qqxpee/antigravity2-cn](https://github.com/qqxpee/antigravity2-cn)。本仓库从其 `f7a0c4ebe088917bdc5121ac9b3bbad1c89b6059` 独立导入，保留作者提交历史，并在此基础上选择性同步了截至 `8ee9617838e7512acb915af06eb30fde5ee321a8` 的简体中文界面汉化、内容隔离与 MIT 许可更新后继续独立维护。
+- 主要上游：[qqxpee/antigravity2-cn](https://github.com/qqxpee/antigravity2-cn)。本仓库从其 `f7a0c4ebe088917bdc5121ac9b3bbad1c89b6059` 独立导入，保留作者提交历史，并在此基础上选择性同步了截至 `821c1614cb93087dda9ac4b00dae546b82a6b9f4` 的简体中文界面汉化、内容隔离、性能优化、Windows 更新自愈钩子与 MIT 许可更新后继续独立维护。
 - 词典来源致谢：[yiheng8023/antigravity-chinese](https://github.com/yiheng8023/antigravity-chinese)。感谢其开放的 MIT 协议词典成果，为上游早期版本及后续词条整合提供了重要基础。
 - 便携 Node.js 运行时：[Node.js](https://nodejs.org/)，使用官方固定版本；Windows 与 macOS 离线包中的 `.runtime/node-<版本>-<平台>-<架构>/LICENSE` 均保留 Node.js 原始许可证及第三方组件许可。
