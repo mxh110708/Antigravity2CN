@@ -240,3 +240,42 @@ test('v2.35.1 model hover descriptions, deprecation notices, and locked-while-ru
     assert.equal(docSc.getElementById('tip-credits').textContent, '您需要至少 10 AI 额度才能发送消息。要立即继续使用 Claude Opus 5.5，请购买更多 AI 额度。您方案的基础配额将于 2026/11/26 23:16:45 刷新。');
     assert.equal(docSc.getElementById('tip-reset').textContent, '您的 Gemini 4 Argon 配额将于 2026/11/26 23:16:45 重置。请切换至其他可用模型以继续。');
 });
+
+test('context window popover translates Free as idle space, used percentage, split token ratio, and compaction hint', async t => {
+    const html = [
+        '<div id="ctx-pop">',
+        '  <div id="ctx-title">Context Window</div>',
+        '  <span id="pct-single">6% used</span>',
+        '  <span id="pct-lt">&lt;1% used</span>',
+        '  <span id="pct-split"><span>6%</span> used</span>',
+        '  <span id="tok-single">31K of 512K tokens</span>',
+        '  <span id="tok-split-tail">31K of 512K<!-- --> tokens</span>',
+        '  <span id="tok-split-parts"><span>31K</span> of <span>512K</span> tokens</span>',
+        '  <span id="tok-split-spans"><span>31K of 512K</span><span> tokens</span></span>',
+        '  <span id="row-inst">Instructions and tools</span>',
+        '  <span id="row-conv">Conversation</span>',
+        '  <span id="row-free">Free</span>',
+        '  <p id="compact-note">Compacted since the last response; counts update after the next one.</p>',
+        '</div>',
+        '<span id="lc-free">free</span>',
+        '<span id="lc-tokens">tokens</span>',
+        '<span id="tc-tokens">Tokens</span>'
+    ].join('');
+
+    const docSc = await render(t, html);
+    assert.equal(docSc.getElementById('ctx-title').textContent, '上下文窗口');
+    assert.equal(docSc.getElementById('pct-single').textContent, '6% 已用');
+    assert.equal(docSc.getElementById('pct-lt').textContent, '<1% 已用');
+    assert.equal(docSc.getElementById('pct-split').textContent, '6% 已用');
+    assert.equal(docSc.getElementById('tok-single').textContent, '31K / 512K Token');
+    assert.equal(docSc.getElementById('tok-split-tail').textContent, '31K / 512K Token');
+    assert.equal(docSc.getElementById('tok-split-parts').textContent, '31K / 512K Token');
+    assert.equal(docSc.getElementById('tok-split-spans').textContent, '31K / 512K Token');
+    assert.equal(docSc.getElementById('row-inst').textContent, '说明与工具');
+    assert.equal(docSc.getElementById('row-conv').textContent, '会话');
+    assert.equal(docSc.getElementById('row-free').textContent, '空闲');
+    assert.equal(docSc.getElementById('compact-note').textContent, '自上次回复后已压缩；计数将在下一次回复后更新。');
+    assert.equal(docSc.getElementById('lc-free').textContent, 'free');
+    assert.equal(docSc.getElementById('lc-tokens').textContent, 'tokens');
+    assert.equal(docSc.getElementById('tc-tokens').textContent, 'Token 消耗');
+});

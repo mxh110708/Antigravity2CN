@@ -6,7 +6,7 @@
     // V13.0 模块化表驱动物理隔离引擎 (原生独立 JS 运行时)
     const map = new Map(Object.entries(DICT_PLACEHOLDER));
     const lowerMap = new Map();
-    const LOWER_WORDS_EXCLUDE = new Set(['on', 'in', 'to', 'at', 'by', 'for', 'with', 'as', 'system', 'review', 'active', 'browser', 'global', 'including', 'and', 'or', 'file', 'files', 'help', 'app', 'plan', 'search', 'coordinator', 'verify', 'applied', 'chosen', 'failed', 'move', 'never', 'resolve', 'self', 'context usage', 'navigation', 'suggestions', 'recommended', 'days', 'arguments', 'output', 'result', 'response', 'input', 'parameters', 'folder', 'drive', 'steps', 'step', 'automation', 'environment']);
+    const LOWER_WORDS_EXCLUDE = new Set(['on', 'in', 'to', 'at', 'by', 'for', 'with', 'as', 'system', 'review', 'active', 'browser', 'global', 'including', 'and', 'or', 'file', 'files', 'help', 'app', 'plan', 'search', 'coordinator', 'verify', 'applied', 'chosen', 'failed', 'move', 'never', 'resolve', 'self', 'context usage', 'navigation', 'suggestions', 'recommended', 'days', 'arguments', 'output', 'result', 'response', 'input', 'parameters', 'folder', 'drive', 'steps', 'step', 'automation', 'environment', 'free', 'tokens']);
     for (const [k, v] of map.entries()) {
         const lowerK = k.toLowerCase();
         if (LOWER_WORDS_EXCLUDE.has(lowerK) && k !== lowerK) {
@@ -373,6 +373,10 @@
         if (limitLabel) return limitLabel;
         const remaining = value.match(/^([0-9]+(?:\.[0-9]+)?\s*%|%)\s+left$/i);
         if (remaining) return remaining[1] + (' 剩余');
+        const used = value.match(/^((?:<\s*)?[0-9]+(?:\.[0-9]+)?\s*%|%)\s+used$/i);
+        if (used) return used[1] + ' 已用';
+        const tokenOf = value.match(/^([0-9][0-9.,]*\s*[KMB]?)\s+of\s+([0-9][0-9.,]*\s*[KMB]?)\s+tokens?$/i);
+        if (tokenOf) return tokenOf[1] + ' / ' + tokenOf[2] + ' Token';
         const reset = translateResetPart(value);
         if (reset) return reset;
         return null;
@@ -2173,8 +2177,11 @@
         if (!res) {
             for (const [regex, replacer] of DYNAMIC_RULES) {
                 if (regex.test(t)) {
-                    res = t.replace(regex, replacer);
-                    break;
+                    const replaced = t.replace(regex, replacer);
+                    if (replaced !== t) {
+                        res = replaced;
+                        break;
+                    }
                 }
             }
         }
@@ -2808,6 +2815,31 @@
         }
         if ((valNorm === 'Trust' || valNorm === 'Untrust') && p.closest?.('[data-testid="folder-trust-btn"], [data-testid="folder-untrust-btn"], [data-testid="workspace-trust-confirm-btn"], [data-testid="workspace-trust-banner-trust-btn"]')) {
             return valNorm === 'Trust' ? '信任' : '取消信任';
+        }
+        // 上下文窗口弹出框：React 拆段的 "6% used" 与 "31K of 512K tokens"
+        if (valNorm === 'used') {
+            const gp = p.parentElement && typeof document !== 'undefined' && p.parentElement !== document.body && p.parentElement !== document.documentElement ? p.parentElement : null;
+            const gpText = gp ? getParentText(gp) : '';
+            if (/^(?:<\s*)?[0-9]+(?:\.[0-9]+)?%\s*used$/i.test(pText.trim()) || (gpText.length < 40 && /^(?:<\s*)?[0-9]+(?:\.[0-9]+)?%\s*used$/i.test(gpText.trim()))) {
+                return (originalVal.startsWith(' ') ? ' ' : '') + '已用';
+            }
+        }
+        if (/^(?:of|tokens?|[0-9][0-9.,]*\s*[KMB]?\s+of\s+[0-9][0-9.,]*\s*[KMB]?|of\s+[0-9][0-9.,]*\s*[KMB]?(?:\s+tokens?)?)$/i.test(valNorm)) {
+            const gp = p.parentElement && typeof document !== 'undefined' && p.parentElement !== document.body && p.parentElement !== document.documentElement ? p.parentElement : null;
+            const gpText = gp ? getParentText(gp) : '';
+            const tokenCtxRe = /^[0-9][0-9.,]*\s*[KMB]?\s+(?:of|\/)\s+[0-9][0-9.,]*\s*[KMB]?\s*(?:tokens?|Token)$/i;
+            if (tokenCtxRe.test(pText.trim()) || (gpText.length < 80 && tokenCtxRe.test(gpText.trim()))) {
+                const lead = /^\s/.test(originalVal) ? ' ' : '';
+                const trail = /\s$/.test(originalVal) ? ' ' : '';
+                if (/^tokens?$/i.test(valNorm)) return lead + 'Token';
+                if (/^of$/i.test(valNorm)) return lead + '/' + trail;
+                const pairM = valNorm.match(/^([0-9][0-9.,]*\s*[KMB]?)\s+of\s+([0-9][0-9.,]*\s*[KMB]?)$/i);
+                if (pairM) return lead + pairM[1] + ' / ' + pairM[2] + trail;
+                const ofNumTokM = valNorm.match(/^of\s+([0-9][0-9.,]*\s*[KMB]?)\s+tokens?$/i);
+                if (ofNumTokM) return lead + '/ ' + ofNumTokM[1] + ' Token';
+                const ofNumM = valNorm.match(/^of\s+([0-9][0-9.,]*\s*[KMB]?)$/i);
+                if (ofNumM) return lead + '/ ' + ofNumM[1] + trail;
+            }
         }
         return null;
     }
