@@ -1113,9 +1113,14 @@
         [/^Send message\s+(Enter|⏎|\u23ce)$/i, (m, key) => ("发送消息 ") + key],
         [/^Queue message\s+(Enter|⏎|\u23ce)$/i, (m, key) => ("排队发送消息 ") + key],
         [/^Send all\s*\((\d+)\)$/i, (m, num) => ("全部发送 (" + num + ")")],
-        [/^Open (Live transcript|Voice transcript),\s*(.+?)(?:\.\s*Summarizing call)?$/i, (m, kind, dur) => {
+        [/^Open (Live transcript|Voice transcript),\s*(.+?)(?:\.\s*(.+))?$/i, (m, kind, dur, tail) => {
             const kZh = /^Live/i.test(kind) ? ("实时转录") : ("语音转录");
-            const suffix = /Summarizing call$/i.test(m) ? ("。正在总结通话") : "";
+            let suffix = "";
+            if (tail) {
+                suffix = /^Summarizing call$/i.test(tail.trim())
+                    ? "。正在总结通话"
+                    : ("。" + tail.trim());
+            }
             return ("打开") + kZh + "，" + dur + suffix;
         }],
         [/^Select all in$/i, () => "全选 "],
@@ -1294,10 +1299,56 @@
         [/^The folder\s+[“"](.+?)[”"]\s+does not exist\.\s*Would you like to create it\?$/i, (m, name) => ("文件夹“" + name + "”不存在，是否要创建？")],
         [/^[“"](.+?)[”"]\s+isn['’]t a valid folder name\.?$/i, (m, name) => ("“" + name + "”不是有效的文件夹名称。")],
         [/^A file already exists at\s+(.+?)\.?$/i, (m, p) => ("在 " + p + " 已存在同名文件。")],
-        [/^(Created automation|Enabled|Deleted|Started|Restarted|Failed to delete|Failed to start)\s+"(.+?)"\.?$/i, (m, verb, name) => {
-            const vMap = { 'created automation': '已创建自动化任务', 'enabled': '已启用', 'deleted': '已删除', 'started': '已启动', 'restarted': '已重启', 'failed to delete': '删除失败', 'failed to start': '启动失败' };
+        [/^(Created automation|Enabled|Deleted|Started|Restarted|Snoozed|Resolved|Failed to delete|Failed to start|Failed to save)\s+"(.+?)"\.?$/i, (m, verb, name) => {
+            const vMap = { 'created automation': '已创建自动化任务', 'enabled': '已启用', 'deleted': '已删除', 'started': '已启动', 'restarted': '已重启', 'snoozed': '已延后提醒', 'resolved': '已解决', 'failed to delete': '删除失败', 'failed to start': '启动失败', 'failed to save': '保存失败' };
             return (vMap[verb.toLowerCase()] || verb) + ("“") + name + ("”。");
         }],
+        [/^Install folder\s+"(.+?)"\s+is already in use$/i, (m, dir) => ("安装文件夹“" + dir + "”已被使用")],
+        [/^Failed to (delete workspace|select workspace):\s*(.+)$/i, (m, act, err) => (/delete/i.test(act) ? '删除工作区失败：' : '选择工作区失败：') + err],
+        // v2.39.0 新增动态词条（侧边栏团队代理显隐、Git 推送计数、MCP 密钥与权限弹窗、语音/远程状态）
+        [/^(Hide|Show)\s+(.+?)\s+(from|in) sidebar$/i, (m, act, name) => (/^hide$/i.test(act) ? "在侧边栏隐藏 " : "在侧边栏显示 ") + name],
+        [/^Hidden\s+(\d+)\s+team agents?\s+from sidebar$/i, (m, n) => ("已在侧边栏隐藏 " + n + " 个团队智能体")],
+        [/^(Hidden|Added)\s+(.+?)\s+(from|to) sidebar$/i, (m, act, name) => (/^hidden$/i.test(act) ? ("已在侧边栏隐藏 " + name) : ("已将 " + name + " 添加到侧边栏"))],
+        [/^(Push|Pushed)\s+(\d+)\s+commits?\s+to\s+(.+?)(\.)?$/i, (m, act, n, branch, dot) => (/^pushed$/i.test(act) ? "已推送 " : "推送 ") + n + " 个提交至 " + branch + (dot ? "。" : "")],
+        [/^Pushed to\s+(.+?)(\.)?$/i, (m, branch, dot) => "已推送至 " + branch + (dot ? "。" : "")],
+        [/^(Live chat|Voice mode),\s*(.+)$/i, (m, kind, dur) => (/^Live/i.test(kind) ? "实时对话，" : "语音模式，") + dur],
+        [/^Search Google for\s+"(.+)"$/i, (m, q) => ("在 Google 中搜索“" + q + "”")],
+        [/^Checkpoint\s*#(\d+)(?:\s*\(Steps\s*(\d+)\s*[–-]\s*(\d+)\))?(\s*\(Intent Only\))?$/i, (m, id, s1, s2, intent) => "检查点 #" + id + (s1 ? (" (步骤 " + s1 + "–" + s2 + ")") : "") + (intent ? "（仅意图）" : "")],
+        [/^Clicked element\s+"(.+)"$/i, (m, el) => "已点击元素“" + el + "”"],
+        [/^Connect GitHub:\s*(.+)$/i, (m, msg) => "连接 GitHub：" + msg],
+        [/^Connect an account for\s+(.+?)\s+so the agent can run automations while you're offline\.?$/i, (m, list) => ("请为 " + list + " 连接账户，以便智能体在您离线时运行自动化。")],
+        [/^Could not send to selected thread:\s*(.+)$/i, (m, err) => ("无法发送到所选讨论串：" + err)],
+        [/^Could not send to\s+(.+?)(?::\s*(.+))?$/i, (m, target, err) => ("无法发送至 " + target + (err ? ("：" + err) : ""))],
+        [/^Couldn't load plugin configuration:\s*(.+)$/i, (m, err) => ("无法加载插件配置：" + err)],
+        [/^Hide details for\s+(.+)$/i, (m, name) => ("隐藏 " + name + " 的详细信息")],
+        [/^Details for\s+(.+)$/i, (m, name) => (name + " 的详细信息")],
+        [/^Edit side question title:\s*(.+)$/i, (m, name) => ("编辑侧边提问标题：" + name)],
+        [/^Fix with Agent:\s*(.+)$/i, (m, srv) => ("使用智能体修复：" + srv)],
+        [/^Label for\s+(.+)$/i, (m, name) => (name + " 的标签")],
+        [/^More actions for\s+(.+)$/i, (m, name) => name + " 的更多操作"],
+        [/^More options for\s+(.+)$/i, (m, name) => (name + " 的更多选项")],
+        [/^New secret for\s+(.+)$/i, (m, name) => (name + " 的新密钥")],
+        [/^Open Subagent:\s*(.+)$/i, (m, name) => ("打开子代理：" + name)],
+        [/^Participants:\s*(.+)$/i, (m, list) => ("参与者：" + list)],
+        [/^Retry loading\s+(.+?)\s+configuration$/i, (m, name) => ("重试加载 " + name + " 配置")],
+        [/^Retrying transcription\s*\(attempt\s*(\d+)\)(\.\.\.|…)?$/i, (m, n, ell) => ("正在重试转录（第 " + n + " 次尝试）") + (ell || '')],
+        [/^Running for\s+(.+)$/i, (m, dur) => ("已运行 " + dur)],
+        [/^Secret for a new\s+(.+?)\s+account$/i, (m, p) => ("新 " + p + " 账户的密钥")],
+        [/^Secret for\s+(.+)$/i, (m, p) => (p + " 的密钥")],
+        [/^Select model with\s+(.+)$/i, (m, k) => ("使用 " + k + " 选择模型")],
+        [/^Sign in to use\s+(.+?)!$/i, (m, app) => ("登录以使用 " + app + "！")],
+        [/^Sign in to\s+(.+)$/i, (m, name) => ("登录 " + name)],
+        [/^This plugin in\s+(.+?)\s+may have looser code review\.\s*Review its contents before adding the bundle\.?$/i, (m, src) => (src + " 中的此插件代码审查可能较为宽松，添加集合前请先检查其内容。")],
+        [/^These plugins in\s+(.+?)\s+may have looser code review\.\s*Review their contents before adding the bundle\.?$/i, (m, src) => (src + " 中的这些插件代码审查可能较为宽松，添加集合前请先检查其内容。")],
+        [/^Unable to search @(.+)$/i, (m, t) => ("无法搜索 @" + t)],
+        [/^Workflow app access\s*\((.+)\)$/i, (m, name) => ("工作流应用访问 (" + name + ")")],
+        [/^Workflow confirmation\s*\((.+)\)$/i, (m, name) => ("工作流确认 (" + name + ")")],
+        [/^All changes since\s+(.+)$/i, (m, ref) => "自 " + (/^the branch point$/i.test(ref) ? "分支起点" : ref) + " 以来的所有更改"],
+        [/^Turn\s+(\d+)$/i, (m, n) => ("第 " + n + " 轮")],
+        [/^Turns\s+(\d+)\s*[–-]\s*(\d+)$/i, (m, a, b) => ("第 " + a + "–" + b + " 轮")],
+        [/^Delete side question:\s*(.+)$/i, (m, title) => ("删除侧边提问：" + title)],
+        [/^Environment:\s*(.+)$/i, (m, env) => ("环境：" + env)],
+        [/^Project:\s*(.+)$/i, (m, name) => ("项目：" + name)],
         [/^(Unfold|Fold)\s+lines\s+(\d+)-(\d+)$/i, (m, act, a, b) => (/^unfold$/i.test(act) ? ("展开第 ") : ("折叠第 ")) + a + "-" + b + " 行"],
         [/^Failed to save cloud permission settings:\s*(.+)$/i, (m, err) => ("保存云端权限设置失败：") + err],
         [/^System default\s*\((.+)\)$/i, (m, dev) => ("系统默认 (") + dev + ")"],
@@ -2038,7 +2089,12 @@
         [/^Searching\s+(\d+)\s+loaded messages?\s*[—–-]\s*older history available$/i, (m, n) => ('正在搜索 ' + n + ' 条已加载的消息 — 有更早的历史记录可用')],
         [/^(\d+)\s+Attached$/, (m, n) => (n + ' 项已附加')],
         // v2.37.0 动态交互模板（主题应用、远程自动化、登录重试与链接标题）
-        [/^Add & apply\s+(.+)$/i, (m, name) => ('添加并应用 ') + name],
+        [/^(Adding|Enabling|Add & apply)\s+(.+)$/i, (m, act, name) => {
+            const a = act.toLowerCase();
+            if (a === 'adding') return '正在添加 ' + name;
+            if (a === 'enabling') return '正在启用 ' + name;
+            return '添加并应用 ' + name;
+        }],
         [/^Enable & apply\s+(.+)$/i, (m, name) => ('启用并应用 ') + name],
         [/^Edit\s+(.+?)\s+in chat$/i, (m, name) => ('在对话中编辑 ') + name],
         [/^Retry loading sign-in for\s+(.+)$/i, (m, name) => ('重试加载 ' + name + ' 的登录')],
@@ -2069,9 +2125,9 @@
         [/^Keyboard input for\s+(.+)$/i, (m, target) => target + (' 的键盘输入')],
         [/^Live tab of\s+(.+)$/i, (m, target) => target + (' 的实时标签页')],
         [/^Location:\s*(.+)$/i, (m, loc) => '位置：' + loc],
-        [/^Relaunch\s+(.+?)\s+for\s+(.+)$/i, (m, app, target) => ('为 ' + target + ' 重新启动 ' + app)],
+        [/^Relaunch\s+(.+?)\s+for\s+(.+)$/i, (m, app, target) => ('为 ' + target + ' 重新启动 ' + (/^the app$/i.test(app) ? '应用' : app))],
         [/^Sign in to\s+(.+?)\s+\((.+)\)$/i, (m, app, surface) => ('登录 ') + app + ' (' + surface + ')'],
-        [/^Trust folders in\s+(.+?)\?$/i, (m, name) => ('信任 ' + name + ' 中的文件夹？')],
+        [/^Trust folders in\s+(.+?)\?$/i, (m, name) => ('信任 ' + name + ' 中的文件夹吗？')],
         [/^Trust\s+(.+)$/i, (m, target) => '信任 ' + target],
         [/^Untrust\s+(.+)$/i, (m, target) => '取消信任 ' + target],
         [/^Upload\s+(.+?)\s+to Remote$/i, (m, name) => ('将 ' + name + ' 上传到远程')],
@@ -2080,6 +2136,19 @@
         [/^Import cookies from Chrome\s*\((.+)\)$/i, (m, profile) => ('从 Chrome 导入 Cookie (' + profile + ')')],
         [/^(\d+)\s+banked resets?\s+available$/i, (m, n) => n + (' 次可用储备重置')],
         [/^Use banked reset\s*\((\d+)\s+left\)$/i, (m, n) => ('使用储备重置（剩余 ' + n + ' 次）')],
+        [/^Saved Gemini API key ending in\s+(.+)$/i, (m, s) => ('已保存结尾为 ' + s + ' 的 Gemini API 密钥')],
+        [/^Redeemed (.+?)!\s*(.+?)\s+(?:are|is) back to 100%\.?$/i, (m, label, scope) => ('已兑换 ' + label + '！' + scope + ' 已恢复至 100%。')],
+        [/^(.+?)\s*·\s*Expires\s+(.+?)\s+\((\d+)d left\)$/i, (m, prefix, dt, d) => (translateExactOrDynamic(prefix) || prefix) + (' · 过期时间：' + dt + '（剩余 ' + d + ' 天）')],
+        [/^·\s*Expires\s+(.+?)\s+\((\d+)d left\)$/i, (m, dt, d) => (' · 过期时间：' + dt + '（剩余 ' + d + ' 天）')],
+        [/^Clearing cookies and site data for\s+(.+?)\s+may sign you out of this site\.$/i, (m, host) => ('清除 ' + host + ' 的 Cookie 和网站数据可能会使您退出此网站。')],
+        [/^Start Best-of-(\d+)$/i, (m, n) => ('启动 Best-of-' + n)],
+        [/^(\d+)\s+selected$/i, (m, n) => ('已选择 ' + n + ' 项')],
+        [/^Commit\s+(\d+)\s+file\s+changes?\s+to$/i, (m, n) => ('提交 ' + n + ' 个文件更改到')],
+        [/^No hosts in\s+(.+?)\s+yet\.\s*Type one above\.$/i, (m, f) => ('在 ' + f + ' 中尚无主机，请在上方输入。')],
+        [/^Attackers might be trying to steal your information from\s+(.+?)\s+\(for example,\s*passwords,\s*messages,\s*or credit cards\)\.$/i, (m, host) => ('攻击者可能正尝试从 ' + host + ' 窃取您的信息（例如密码、消息或信用卡）。')],
+        [/^Web search prioritized results from\s+(.+?)\.\s*The LLM decided that this would yield the best results\.\s*If this is not desired,\s*you can simply tell the agent to search without a domain filter\.$/i, (m, domain) => ('网页搜索已优先展示来自 ' + domain + ' 的结果。大语言模型判断这样能获得最佳效果；如果不希望如此，直接让智能体不使用域名筛选进行搜索即可。')],
+        [/^Successfully imported project:\s*(.+?)\s+from AI Studio$/i, (m, name) => ('已成功从 AI Studio 导入项目：' + name)],
+        [/^Finish signing in to\s+(.+?)\s+in your browser\.?$/i, (m, name) => ('请在浏览器中完成登录 ' + name + '。')],
 
         [/^(Running|Ran|Searching|Searched|Analyzing|Analyzed|Reading|Editing|Edited|Writing|Wrote|Creating|Created|Deleting|Deleted|Viewing|Listing|Listed|Checking|Checked|Calling|Called|Invoking|Invoked|Executing|Executed|Fetching|Fetched|Updating|Updated|Waiting for)\s+(.+)$/, (m, verb, rest) => {
             const restTrim = rest.trim();
@@ -2523,7 +2592,7 @@
             return '已经开启？请选择 ';
         }
         // macOS 权限引导句（电脑操作权限状态栏）：React Fragment 把句子拆成文字节点与 <strong>App</strong>／<strong>+</strong>
-        if (typeof p.getAttribute === 'function' && p.getAttribute('role') === 'status' && /System Settings|系統設定|系统设置/.test(pText)) {
+        if (typeof p.getAttribute === 'function' && p.getAttribute('role') === 'status' && /System Settings|系統設定|系统设置|Already on\? Select|已经开启？/.test(pText)) {
             const guide = {
                 ". If it isn't in the list, drag it in from the small window next to System Settings.": '。如果列表中没有，请从“系统设置”旁的小窗口将它拖入。',
                 ', choose': '，选择',
@@ -2815,6 +2884,123 @@
         }
         if ((valNorm === 'Trust' || valNorm === 'Untrust') && p.closest?.('[data-testid="folder-trust-btn"], [data-testid="folder-untrust-btn"], [data-testid="workspace-trust-confirm-btn"], [data-testid="workspace-trust-banner-trust-btn"]')) {
             return valNorm === 'Trust' ? '信任' : '取消信任';
+        }
+        // v2.38.0 分段 JSX 补全：API 密钥超链接、储备重置计数、弹窗后半句等
+        if (valNorm === 'your Google AI Studio key') {
+            const p1Text = p.parentElement ? getParentText(p.parentElement) : '';
+            const p2Text = p.parentElement?.parentElement ? getParentText(p.parentElement.parentElement) : '';
+            if (p.closest?.('a[href*="aistudio.google.com/apikey"]')
+                || /Gemini models at API pricing|按 API 定价使用 Gemini 模型/i.test(pText)
+                || /Gemini models at API pricing|按 API 定价使用 Gemini 模型/i.test(p1Text)
+                || /Gemini models at API pricing|按 API 定价使用 Gemini 模型/i.test(p2Text)) {
+                return '您的 Google AI Studio 密钥';
+            }
+        }
+        if (valNorm === 'to use Gemini models at API pricing for chats on this computer.') {
+            return '，即可在此计算机上的对话中按 API 定价使用 Gemini 模型。';
+        }
+        if (valNorm === 'available' && p.closest?.('[data-testid="banked-resets-count"]')) {
+            return ' 次可用';
+        }
+        if (valNorm === 'links without asking' && p.closest?.('[data-testid="external-link-confirm-always"]')) {
+            return ' 链接且不再询问';
+        }
+        if (valNorm === 'to upload' && /(?:Hold\s|按住)/.test(pText)) {
+            return ' 以上传';
+        }
+        if (valNorm === 'to add to Agent' && /(?:Hold\s|按住)/.test(pText)) {
+            return ' 以添加到智能体';
+        }
+        if (valNorm === ', then reopen this dialog.' && /Remote Control|远程控制/i.test(pText)) {
+            return '，然后重新打开此对话框。';
+        }
+        if (valNorm === 'or' && /X-Frame-Options|restrict iframe embedding|限制 iframe/i.test(pText)) {
+            return ' 或 ';
+        }
+        if (valNorm === '. If a page fails to load, use the' && /X-Frame-Options|restrict iframe embedding|限制 iframe/i.test(pText)) {
+            return '。如果页面加载失败，请使用地址栏中的 ';
+        }
+        if (valNorm === 'icon in the URL bar.' && /X-Frame-Options|restrict iframe embedding|限制 iframe/i.test(pText)) {
+            return ' 图标。';
+        }
+        if (valNorm === '? This will remove it from your MCP configuration.' && p.closest?.('[data-testid="delete-mcp-modal"]')) {
+            return ' 吗？这将从您的 MCP 配置中移除它。';
+        }
+        if (valNorm === '? This action cannot be undone.' && p.closest?.('[data-testid="delete-sidecar-modal"]')) {
+            return ' 吗？此操作无法撤销。';
+        }
+        if (valNorm === '?' && /This removes it from your (?:remote personal skills|config directory)|远程个人技能|配置目录/i.test(pText)) {
+            return ' 吗？';
+        }
+        if (valNorm === 'in the top menu.' && /Restore to Snapshot|还原到快照/i.test(pText)) {
+            return '（位于顶部菜单）。';
+        }
+        if (valNorm === '.' && /quick pick|快速选择/i.test(pText)) {
+            return '。';
+        }
+        if (valNorm === 'from AI Studio' && /Successfully imported project|已成功导入项目/i.test(pText)) {
+            return '（来自 AI Studio）';
+        }
+        if (valNorm === '. To use another account, add it in the' && /Signed in as|当前登录身份|当前已登录/i.test(pText)) {
+            return '。如需使用其他账户，请在 ';
+        }
+        if (valNorm.startsWith('Signed in as ') && /and make it the default|设为默认/i.test(pText)) {
+            const signedInMatch = valNorm.match(/^Signed in as\s+(.+?)\.\s*To use another account,\s*add it in the$/i);
+            if (signedInMatch) {
+                return '当前已登录 ' + signedInMatch[1] + '。如需使用其他账户，请在 ';
+            }
+        }
+        if (valNorm === 'and make it the default.' && /Signed in as|当前登录身份|当前已登录/i.test(pText)) {
+            return ' 中添加该账户并将其设为默认。';
+        }
+        if (valNorm === 'within it.' && /This will permanently delete|这将永久删除/i.test(pText)) {
+            return '。';
+        }
+        if (valNorm === 'in your browser.' && (p.closest?.('[data-testid="mcp-server-browser-sign-in"]') || (p.getAttribute?.('role') === 'status' && /^(?:Finish signing in to|请在浏览器中完成登录)/i.test(pText.trim())))) {
+            return '。';
+        }
+        // v2.39.0 分段 JSX 与上下文限定词（AI 额度 Models Tab 链接、侧边栏延后/菜单/按钮状态等）
+        if (valNorm === 'Keep track of your current AI Credits in the') {
+            return '您可以在此查看当前的 AI 额度：';
+        }
+        if (valNorm === '.' && /Keep track of your current AI Credits|Models Tab|模型选项卡/i.test(pText)) {
+            return '。';
+        }
+        if (valNorm === 'Authentication' && (p.tagName === 'LEGEND' || p.closest?.('[role="dialog"], form'))) {
+            return '身份验证';
+        }
+        if (valNorm === 'Dictation' && (p.tagName === 'H1' || p.tagName === 'H2' || p.tagName === 'H3' || p.closest?.('#dictation, [data-testid="settings-search-results"]'))) {
+            return '语音听写';
+        }
+        if (valNorm === 'Confirmation' && p.closest?.('[data-testid="computer-confirmation-card"]')) {
+            return '确认';
+        }
+        if (valNorm === 'Relaunch' && (p.tagName === 'BUTTON' || p.closest?.('button'))) {
+            return '重新启动';
+        }
+        if (valNorm === 'Snoozed' && p.closest?.('nav, aside, [data-testid^="inbox-"], [role="region"], button, [role="menuitem"]')) {
+            return '已延后';
+        }
+        if (valNorm === 'Tomorrow' && p.closest?.('[role="menuitem"], [role="option"], [data-testid*="snooze"], [data-testid^="conversation-row-"]')) {
+            return '明天';
+        }
+        if (valNorm === 'Unverified' && p.classList?.contains('text-warning')) {
+            return '未验证';
+        }
+        if (valNorm === 'Granted' && p.classList?.contains('sr-only') && p.closest?.('[data-testid^="computer-permissions-"]')) {
+            return '已授权';
+        }
+        if (valNorm === 'Mentioned' && p.previousElementSibling?.textContent?.trim() === '@') {
+            return '提及我的';
+        }
+        if (valNorm === 'Collapse' && (p.tagName === 'BUTTON' || p.closest?.('button'))) {
+            return '收起';
+        }
+        if (valNorm === 'Member' && p.classList?.contains('text-muted-foreground') && p.closest?.('[data-testid^="new-team-agent-"]')) {
+            return '成员';
+        }
+        if ((valNorm === 'Private' || valNorm === 'Shared') && (p.closest?.('button, [role="menuitem"], [role="switch"]') || /Everyone in this project sees this|Only you see this/i.test(p.parentElement ? getParentText(p.parentElement) : ''))) {
+            return valNorm === 'Private' ? '私密' : '共享';
         }
         // 上下文窗口弹出框：React 拆段的 "6% used" 与 "31K of 512K tokens"
         if (valNorm === 'used') {
@@ -3122,6 +3308,10 @@
                 if (!newAttr) {
                     if (isFilePathOrUri(t)) continue;
                     newAttr = translateExactOrDynamic(t);
+                    if (!newAttr && attr === 'placeholder') {
+                        const egMatch = t.match(/^e\.g\.,?\s+(.+)$/i);
+                        if (egMatch) newAttr = '例如：' + egMatch[1];
+                    }
                     if (!newAttr) {
                         const showMatch = t.match(/^Show\s+(.+)$/i);
                         if (showMatch) {
@@ -3729,6 +3919,15 @@
                     } else if (p.getAttribute?.('data-testid') === 'chat-mention-section-header') {
                         if (valNorm === 'People') scopedFilesChangedHit = '人员';
                         else if (valNorm === 'Agents') scopedFilesChangedHit = '智能体';
+                    } else if (p.tagName === 'SPAN' && (valNorm === 'Commit' || valNorm === 'file' || valNorm === 'change' || valNorm === 'changes' || valNorm === 'to')) {
+                        if (/^(?:Commit|提交)\s*\d+\s*(?:file|个文件)\s*(?:changes?|更改)\s*(?:to|到)$/i.test(pText.trim())) {
+                            if (valNorm === 'Commit') scopedFilesChangedHit = '提交 ';
+                            else if (valNorm === 'file') scopedFilesChangedHit = ' 个文件';
+                            else if (valNorm === 'change' || valNorm === 'changes') scopedFilesChangedHit = '更改';
+                            else scopedFilesChangedHit = '到';
+                        }
+                    } else if (valNorm === 'Finish signing in to' && (p.closest?.('[data-testid="mcp-server-browser-sign-in"]') || (p.getAttribute?.('role') === 'status' && /in your browser\.?$/i.test(pText.trim())))) {
+                        scopedFilesChangedHit = '请在浏览器中完成登录 ';
                     }
                 }
                 const commonTrans = scopedSwarmHit !== null

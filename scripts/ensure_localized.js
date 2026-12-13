@@ -16,6 +16,7 @@ const path = require('path');
 const os = require('os');
 const child_process = require('child_process');
 const { readAsarLayout } = require('../src/asar_patcher');
+const { isSafeLaunchArg } = require('../src/main_patches');
 
 const ROOT = path.resolve(__dirname, '..');
 const SIGNATURE_START = '/* --- ANTIGRAVITY CHINESE LOCALIZATION START --- */';
@@ -38,6 +39,8 @@ function parseArgs(argv) {
     let relaunch = false;
     let timeoutMs = 300000;
     let pollMs = 500;
+    const launchArgs = [];
+    const seenLaunchArgs = new Set();
     const passthrough = [];
 
     const readValue = (flag, idx) => {
@@ -45,6 +48,17 @@ function parseArgs(argv) {
             throw new Error(`${flag} 缺少有效的参数值！`);
         }
         return argv[idx + 1];
+    };
+
+    const addLaunchArg = (raw) => {
+        const trimmed = String(raw || '').trim();
+        if (!isSafeLaunchArg(trimmed)) {
+            throw new Error(`--launch-arg 参数值不在安全白名单内: ${trimmed}`);
+        }
+        if (!seenLaunchArgs.has(trimmed)) {
+            seenLaunchArgs.add(trimmed);
+            launchArgs.push(trimmed);
+        }
     };
 
     for (let i = 0; i < argv.length; i++) {
@@ -57,6 +71,15 @@ function parseArgs(argv) {
             afterUpdate = true;
         } else if (arg === '--relaunch') {
             relaunch = true;
+        } else if (arg === '--launch-arg') {
+            if (i + 1 >= argv.length || !argv[i + 1]) {
+                throw new Error('--launch-arg 缺少有效的参数值！');
+            }
+            addLaunchArg(argv[++i]);
+        } else if (arg.startsWith('--launch-arg=')) {
+            const val = arg.slice('--launch-arg='.length);
+            if (!val) throw new Error('--launch-arg= 参数值不能为空！');
+            addLaunchArg(val);
         } else if (arg === '--parent-pid') {
             const val = Number.parseInt(readValue('--parent-pid', i++), 10);
             if (!Number.isInteger(val) || val <= 0) throw new Error('--parent-pid 必须为正整数！');
@@ -109,6 +132,7 @@ function parseArgs(argv) {
         preAsar,
         installerPath,
         relaunch,
+        launchArgs,
         timeoutMs,
         pollMs,
         passthrough
@@ -315,15 +339,20 @@ function pendingUpdate() {
     return dir && fs.existsSync(dir) && fs.readdirSync(dir).some(f => /\.exe$/i.test(f)) ? dir : null;
 }
 
-function launch(installDir, logger = createLogger(), spawnFn = child_process.spawn) {
+function launch(installDir, logger = createLogger(), spawnFn = child_process.spawn, launchArgs = []) {
     const exe = path.join(installDir, 'Antigravity.exe');
     if (!fs.existsSync(exe)) {
         logger.error(`[错误] 未找到 ${exe}`);
         return false;
     }
-    const child = spawnFn(exe, [], { detached: true, stdio: 'ignore', cwd: installDir });
+    const safeArgs = Array.isArray(launchArgs) ? launchArgs.filter(isSafeLaunchArg) : [];
+    const child = spawnFn(exe, safeArgs, { detached: true, stdio: 'ignore', cwd: installDir });
     if (child && typeof child.unref === 'function') child.unref();
-    logger.log('[启动] 已启动 Antigravity。');
+    if (safeArgs.length > 0) {
+        logger.log(`[启动] 已启动 Antigravity（保留参数: ${safeArgs.join(' ')}）。`);
+    } else {
+        logger.log('[启动] 已启动 Antigravity。');
+    }
     return true;
 }
 
@@ -546,7 +575,7 @@ async function runAfterUpdate(parsed, deps = {}) {
             runningNow = true;
         }
         if (!runningNow) {
-            launchFn(installDir, logger, spawnFn);
+            launchFn(installDir, logger, spawnFn, parsed.launchArgs);
         }
     }
 

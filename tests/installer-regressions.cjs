@@ -1323,3 +1323,127 @@ test('Windows relaunch sets spawn cwd to installDir so installer folder is not l
     assert.equal(spawned[0].opts.stdio, 'ignore');
     assert.equal(spawned[0].opts.cwd, path.resolve(fakeInstall));
 });
+
+test('PR #75 Windows safe launch args allowlist, detection, ensure_localized forwarding, and updater hook forwarding', async t => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const { isSafeLaunchArg, extractSafeLaunchArgsFromArgv, patchUpdaterJs } = require(path.join(repoRoot, 'src', 'main_patches.js'));
+    const engine = require(path.join(repoRoot, 'localization_engine.js'));
+    const ensure = require(path.join(repoRoot, 'scripts', 'ensure_localized.js'));
+
+    // 1. Strict allowlist validation
+    assert.equal(isSafeLaunchArg('--remote-debugging-port=9222'), true);
+    assert.equal(isSafeLaunchArg('--remote-debugging-address=127.0.0.1'), true);
+    assert.equal(isSafeLaunchArg('--remote-debugging-address=localhost'), true);
+    assert.equal(isSafeLaunchArg('--remote-debugging-address=::1'), true);
+    assert.equal(isSafeLaunchArg('--force-device-scale-factor=1.5'), true);
+    assert.equal(isSafeLaunchArg('--remote-debugging-port=70000'), false);
+    assert.equal(isSafeLaunchArg('--remote-debugging-address=0.0.0.0'), false);
+    assert.equal(isSafeLaunchArg('--force-device-scale-factor=0'), false);
+    assert.equal(isSafeLaunchArg('--user-data-dir=C:\\evil'), false);
+    assert.equal(isSafeLaunchArg('--proxy-server=http://127.0.0.1:8080'), false);
+
+    assert.deepEqual(
+        extractSafeLaunchArgsFromArgv([
+            '--remote-debugging-port', '9222',
+            '--remote-debugging-address=127.0.0.1',
+            '--remote-debugging-port=9222',
+            '--user-data-dir=C:\\ignored',
+            '--force-device-scale-factor', '1.25'
+        ]),
+        [
+            '--remote-debugging-port=9222',
+            '--remote-debugging-address=127.0.0.1',
+            '--force-device-scale-factor=1.25'
+        ]
+    );
+
+    // 2. Command line parsing & Linux-safe mocked Windows detection
+    assert.deepEqual(
+        engine.extractSafeLaunchArgsFromCommandLine('"C:\\Program Files\\Antigravity\\Antigravity.exe" --remote-debugging-port=9222 --force-device-scale-factor 2 --type=main'),
+        ['--remote-debugging-port=9222', '--force-device-scale-factor=2']
+    );
+
+    const fakeInstall = path.resolve(os.tmpdir(), 'ag2cn-win-args-test');
+    const mockCim = JSON.stringify([
+        {
+            ExecutablePath: path.join(fakeInstall, 'Antigravity.exe'),
+            CommandLine: `"${path.join(fakeInstall, 'Antigravity.exe')}" --remote-debugging-port=9333 --type=renderer`
+        },
+        {
+            ExecutablePath: path.join(fakeInstall, 'Antigravity.exe'),
+            CommandLine: `"${path.join(fakeInstall, 'Antigravity.exe')}" --remote-debugging-port=9222 --force-device-scale-factor=1.5`
+        }
+    ]);
+    assert.deepEqual(
+        engine.detectRunningWindowsLaunchArgs(fakeInstall, () => mockCim, 'win32'),
+        ['--remote-debugging-port=9222', '--force-device-scale-factor=1.5']
+    );
+    assert.deepEqual(
+        engine.detectRunningWindowsLaunchArgs(fakeInstall, () => mockCim, 'linux'),
+        []
+    );
+
+    // 3. ensure_localized parseArgs --launch-arg validation and launch forwarding
+    const parsed = ensure.parseArgs([
+        '--after-update', '--relaunch',
+        '--launch-arg=--remote-debugging-port=9222',
+        '--launch-arg', '--force-device-scale-factor=1.25',
+        '--launch-arg=--remote-debugging-port=9222'
+    ]);
+    assert.deepEqual(parsed.launchArgs, ['--remote-debugging-port=9222', '--force-device-scale-factor=1.25']);
+    assert.throws(() => ensure.parseArgs(['--launch-arg=--proxy-server=http://127.0.0.1:8080']), /白名单/);
+    assert.throws(() => ensure.parseArgs(['--launch-arg=']), /不能为空/);
+
+    // 4. Updater auto-heal hook forwards safe launch args when relaunching
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ag2cn-hook-args-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const appDir = path.join(root, 'App');
+    fs.mkdirSync(path.join(appDir, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'resources', 'app.asar'), 'dummy', 'utf8');
+    const patchedUpdater = patchUpdaterJs(
+        "MenuUpdateStep[\"CheckForUpdates\"] = \"Check for Updates\";",
+        { repoRoot, nodePath: process.execPath }
+    );
+    const spawnedCalls = [];
+    const fakeUpdater = {
+        installerPath: path.join(root, 'setup.exe'),
+        quitAndInstallCalled: false,
+        install() { return true; }
+    };
+    const hookCtx = vm.createContext({
+        console: { log() {}, warn() {}, error() {} },
+        process: {
+            platform: 'win32',
+            pid: 4321,
+            execPath: path.join(appDir, 'Antigravity.exe'),
+            argv: [
+                path.join(appDir, 'Antigravity.exe'),
+                '--remote-debugging-port=9222',
+                '--user-data-dir=C:\\nope',
+                '--force-device-scale-factor', '1.5'
+            ],
+            kill() {}
+        },
+        require(name) {
+            if (name === 'electron-updater') return { autoUpdater: fakeUpdater };
+            if (name === 'child_process') {
+                return {
+                    spawn(exe, args, opts) {
+                        spawnedCalls.push({ exe, args, opts });
+                        return { pid: 9999, on() {}, unref() {} };
+                    }
+                };
+            }
+            if (name === 'original-fs' || name === 'fs') return fs;
+            if (name === 'path') return path;
+            return require(name);
+        }
+    });
+    vm.runInContext(`const MenuUpdateStep = {};\n${patchedUpdater}`, hookCtx);
+    fakeUpdater.install(false, true);
+    assert.equal(spawnedCalls.length, 1);
+    assert.ok(spawnedCalls[0].args.includes('--relaunch'));
+    assert.ok(spawnedCalls[0].args.includes('--launch-arg=--remote-debugging-port=9222'));
+    assert.ok(spawnedCalls[0].args.includes('--launch-arg=--force-device-scale-factor=1.5'));
+    assert.equal(spawnedCalls[0].args.some(a => a.includes('user-data-dir')), false);
+});

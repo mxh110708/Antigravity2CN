@@ -24,7 +24,8 @@ const {
     patchLoadingOverlayJs,
     patchUpdaterJs,
     patchMainProcessModule,
-    MAIN_PROCESS_PATCH_TARGETS
+    MAIN_PROCESS_PATCH_TARGETS,
+    extractSafeLaunchArgsFromArgv
 } = require('./src/main_patches');
 
 const DICTS_FOLDER = 'dicts';
@@ -882,6 +883,75 @@ function restore20(resourcesDir, noKill = false) {
     return true;
 }
 
+function splitCommandLineTokens(cmdLine) {
+    if (typeof cmdLine !== 'string' || !cmdLine.trim()) return [];
+    const tokens = [];
+    let current = '';
+    let quote = null;
+    for (let i = 0; i < cmdLine.length; i++) {
+        const ch = cmdLine[i];
+        if (quote) {
+            if (ch === quote) {
+                quote = null;
+            } else {
+                current += ch;
+            }
+        } else if (ch === '"' || ch === "'") {
+            quote = ch;
+        } else if (/\s/.test(ch)) {
+            if (current.length > 0) {
+                tokens.push(current);
+                current = '';
+            }
+        } else {
+            current += ch;
+        }
+    }
+    if (current.length > 0) tokens.push(current);
+    return tokens;
+}
+
+function extractSafeLaunchArgsFromCommandLine(cmdLine) {
+    const tokens = splitCommandLineTokens(cmdLine);
+    return tokens.length > 1 ? extractSafeLaunchArgsFromArgv(tokens.slice(1)) : [];
+}
+
+function detectRunningWindowsLaunchArgs(installDir, execFileSyncFn = child_process.execFileSync, platform = process.platform) {
+    if (platform !== 'win32' || !installDir) return [];
+    try {
+        const out = execFileSyncFn(
+            'powershell',
+            [
+                '-NoProfile',
+                '-Command',
+                "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress"
+            ],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true }
+        );
+        const trimmed = String(out || '').trim();
+        if (!trimmed) return [];
+        const parsed = JSON.parse(trimmed);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const targetDir = path.resolve(installDir).toLowerCase();
+        const collected = [];
+        const seen = new Set();
+        for (const proc of list) {
+            if (!proc || !proc.ExecutablePath || !proc.CommandLine) continue;
+            if (path.dirname(path.resolve(String(proc.ExecutablePath))).toLowerCase() !== targetDir) continue;
+            if (/--type=/.test(String(proc.CommandLine))) continue;
+            for (const arg of extractSafeLaunchArgsFromCommandLine(String(proc.CommandLine))) {
+                if (!seen.has(arg)) {
+                    seen.add(arg);
+                    collected.push(arg);
+                }
+            }
+        }
+        return collected;
+    } catch (_e) {
+        return [];
+    }
+}
+
 function canRestartApp(installDir) {
     if (process.platform === 'win32') {
         return fs.existsSync(path.join(installDir, 'Antigravity.exe'));
@@ -944,6 +1014,9 @@ function main() {
 
     // 2. 检测客户端是否正在运行，并根据参数决定是否关闭以解除文件锁定
     wasAppRunning = checkIfAppIsRunning(installDir);
+    const preservedLaunchArgs = (wasAppRunning && !noKill && process.platform === 'win32')
+        ? detectRunningWindowsLaunchArgs(installDir)
+        : [];
     if (noKill) {
         console.log("[跳过] 检测到 --no-kill 参数，跳过关闭 Antigravity 运行进程。");
     } else if (wasAppRunning) {
@@ -996,7 +1069,10 @@ function main() {
         try {
             if (process.platform === 'win32') {
                 const exePath = path.join(installDir, 'Antigravity.exe');
-                const child = child_process.spawn(exePath, [], {
+                if (preservedLaunchArgs.length > 0) {
+                    console.log(`[启动] 已保留原启动参数: ${preservedLaunchArgs.join(' ')}`);
+                }
+                const child = child_process.spawn(exePath, preservedLaunchArgs, {
                     detached: true,
                     stdio: 'ignore',
                     cwd: installDir
@@ -1052,7 +1128,10 @@ if (typeof module !== 'undefined' && module.exports) {
         extractLinuxDirsFromWrapper,
         extractLinuxDirsFromDesktopFile,
         detectInstallationDir,
-        cleanElectronCache
+        cleanElectronCache,
+        splitCommandLineTokens,
+        extractSafeLaunchArgsFromCommandLine,
+        detectRunningWindowsLaunchArgs
     };
 }
 
