@@ -768,5 +768,8 @@
   "Request access": "请求访问权限",
   "Please verify your account to continue using Antigravity.": "请验证您的账户以继续使用 Antigravity。",
   "Please verify your account to continue using Jetski.": "请验证您的账户以继续使用 Jetski。",
-  "Trust folders in this project?": "信任此项目中的文件夹吗？"
+  "Trust folders in this project?": "信任此项目中的文件夹吗？",
+  "Preferences": "偏好设置",
+  "PREFERENCES": "偏好设置",
+  "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "为您的本地和远程环境配置远程控制、网络密钥、环境变量和运行时设置。"
 }

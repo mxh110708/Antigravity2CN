@@ -1710,10 +1710,14 @@ test('v2.37.0 and v2.38.0 UI templates translate in Simplified Chinese while kee
 test('settings Environment page and Models API key split description translate completely in Simplified Chinese', async t => {
     const html = `
       <div>
+        <div id="pref-title">Preferences</div>
+        <div id="pref-upper">PREFERENCES</div>
+        <span id="lc-pref">preferences</span>
         <button id="env-nav">Environment</button>
         <h1 id="env-heading">Environment</h1>
         <p id="env-desc-all">Configure global network secrets and environment variables for your cloud environments.</p>
         <p id="env-desc-sec">Configure global network secrets for your cloud environments.</p>
+        <p id="env-desc-local-remote">Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.</p>
         <span id="lc-env">environment</span>
         <p id="api-key-split">Add <a id="api-key-link" href="#">your Google AI Studio key</a> to use Gemini models at API pricing for chats on this computer.</p>
         <p id="api-key-gap"></p>
@@ -1736,10 +1740,14 @@ test('settings Environment page and Models API key split description translate c
     gapEl.appendChild(d.createTextNode('to use Gemini models at API pricing for chats on this computer.'));
     await new Promise(resolve => setTimeout(resolve, 60));
 
+    assert.equal(d.getElementById('pref-title').textContent, '偏好设置');
+    assert.equal(d.getElementById('pref-upper').textContent, '偏好设置');
+    assert.equal(d.getElementById('lc-pref').textContent, 'preferences');
     assert.equal(d.getElementById('env-nav').textContent, '环境');
     assert.equal(d.getElementById('env-heading').textContent, '环境');
     assert.equal(d.getElementById('env-desc-all').textContent, '为您的云端环境配置全局网络密钥和环境变量。');
     assert.equal(d.getElementById('env-desc-sec').textContent, '为您的云端环境配置全局网络密钥。');
+    assert.equal(d.getElementById('env-desc-local-remote').textContent, '为您的本地和远程环境配置远程控制、网络密钥、环境变量和运行时设置。');
     assert.equal(d.getElementById('lc-env').textContent, 'environment');
     assert.equal(d.getElementById('api-key-link').textContent, '您的 Google AI Studio 密钥');
     assert.equal(d.getElementById('api-key-split').textContent, '添加您的 Google AI Studio 密钥，即可在此计算机上的对话中按 API 定价使用 Gemini 模型。');
