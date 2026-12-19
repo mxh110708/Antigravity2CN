@@ -1059,6 +1059,7 @@
 
     const DYNAMIC_RULES = [
         // 列表展开 / 收起明细
+        [/^Show\s+(\d+)\s+more\s*\((\d+)\s+remaining\)$/i, (m, batch, rem) => ('再显示 ' + batch + ' 项（还剩 ' + rem + ' 项）')],
         // 省略号跟着原文：「Show 3 more」不补「...」
         [/^Show\s+(\d+)\s+more(\s+(results?|items?|commands?|options?))?(\.\.\.|…)?$/i, (m, num, p2, type, ell) => {
             const tail = ell || '';
@@ -1089,6 +1090,8 @@
         [/^including\s+(\d+)\s+active conversations?([.。])?$/i, (m, count, dot) => (("包含 " + count + " 个活跃会话")) + (dot ? "。" : "")],
         [/^(\d+)\s+active conversations?([.。])?$/i, (m, count, dot) => ((count + " 个活跃会话")) + (dot ? "。" : "")],
         [/^Are you sure you want to delete (the |this )?project (.+?)\??$/i, (m, article, name) => ("您确定要删除项目 " + name + " 吗？")],
+        [/^Are you sure you want to delete (the |this )?workspace (.+?)\??$/i, (m, article, name) => ("您确定要删除工作区 " + name + " 吗？")],
+        [/^Are you sure you want to delete the hook\s+"(.+?)"\??$/i, (m, name) => ("确定要删除 Hook“" + name + "”吗？")],
         [/^Marked\s+(\d+)\s+conversations?\s+as\s+read$/i, (m, count) => ("已将 " + count + " 个会话标记为已读")],
         [/^No more older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i, (m, a, b) => ("没有更多历史消息，当前显示 " + a + " / " + b + " 条")],
 
@@ -1628,6 +1631,8 @@
         }],
         [/^Agent permissions preset selector,\s*current:\s*(.+)$/i, (m, p) => ("智能体权限预设选择器，当前：") + (lookupDict(p) || p)],
         [/^Agent permissions preset:\s*(.+?),\s*(.+)$/i, (m, p, s) => ("智能体权限预设：") + (lookupDict(p) || p) + "，" + (lookupDict(s) || s)],
+        [/^Allow the\s+(.+?)\s+plugin to\s+(.+?)\?$/i, (m, plugin, action) => ('要允许 ' + plugin + ' 插件 ' + action + ' 吗？')],
+        [/^Allow this plugin to\s+(.+?)\?$/i, (m, action) => ('要允许此插件 ' + action + ' 吗？')],
         [/^(Save rule to always allow|Allow)\s+(.+?)\?$/i, (m, verb, act) => {
             const isSave = /^Save/i.test(verb);
             const actTrim = act.trim();
@@ -2015,6 +2020,7 @@
         [/^(.+?)\s+reacted with\s+(.+)$/i, (m, who, r) => who + (' 回应了 ') + translateReactionLabel(r)],
         [/^Preview\s+(.+)$/i, (m, item) => /^unavailable\b/i.test(item.trim()) ? m : (('预览 ') + item)],
         [/^Adding\.\.\.\s*(.+)$/i, (m, item) => ('正在添加 ') + item],
+        [/^Added\s+"(.+?)"\.\s*Please continue\.?$/i, (m, name) => ('已添加“' + name + '”，请继续。')],
         [/^Added\s+(.+?)\s+and installed\s+(.+?)\.?$/i, (m, a, b) => ('已添加 ' + a + ' 并安装 ' + b + '。')],
         [/^Added\s+(.+)$/i, (m, item) => ('已添加 ') + item],
         [/^Retry uploading\s+(.+)$/i, (m, item) => ('重试上传 ') + item],
@@ -2149,6 +2155,30 @@
         [/^Web search prioritized results from\s+(.+?)\.\s*The LLM decided that this would yield the best results\.\s*If this is not desired,\s*you can simply tell the agent to search without a domain filter\.$/i, (m, domain) => ('网页搜索已优先展示来自 ' + domain + ' 的结果。大语言模型判断这样能获得最佳效果；如果不希望如此，直接让智能体不使用域名筛选进行搜索即可。')],
         [/^Successfully imported project:\s*(.+?)\s+from AI Studio$/i, (m, name) => ('已成功从 AI Studio 导入项目：' + name)],
         [/^Finish signing in to\s+(.+?)\s+in your browser\.?$/i, (m, name) => ('请在浏览器中完成登录 ' + name + '。')],
+        // v2.40.0 动态交互模板（项目邀请、模型选择、对话回退、单模型配额与实时观战）
+        [/^Accept invitation to\s+(.+)$/i, (m, name) => ('接受加入 ' + name + ' 的邀请')],
+        [/^Decline invitation to\s+(.+)$/i, (m, name) => ('拒绝加入 ' + name + ' 的邀请')],
+        [/^Invited by\s+@(\S+)$/i, (m, user) => ('邀请人：@') + user],
+        [/^Back to modes,\s*choose model for\s+(.+)$/i, (m, mode) => ('返回模式选择，为 ' + mode + ' 选择模型')],
+        [/^Choose model for\s+(.+)$/i, (m, mode) => ('为 ' + mode + ' 选择模型')],
+        [/^Models for\s+(.+)$/i, (m, mode) => mode + ' 可用模型'],
+        [/^Change\s+(.+?)\s+model,\s*currently\s+(.+?)(?:\.\s*(.+))?$/i, (m, mode, cur, extra) => {
+            const extraZh = extra ? ('。' + (lookupDict(extra) || extra)) : '';
+            return ('更改 ' + mode + ' 模型，当前为 ' + cur + extraZh);
+        }],
+        [/^Rewind to before\s+(.+)$/i, (m, msg) => '回退至此之前：' + msg],
+        [/^Your quota for\s+(.+?)\s+has been reached\.?$/i, (m, model) => {
+            const mZh = /^this model$/i.test(model.trim()) ? '此模型' : model.trim();
+            return ('您的 ' + mZh + ' 配额已用完。');
+        }],
+        [/^Your quota for\s+(.+?)\s+resets\s+(?:at|on)\s+(.+?)\.?$/i, (m, model, when) => {
+            const mZh = /^this model$/i.test(model.trim()) ? '此模型' : model.trim();
+            return ('您的 ' + mZh + ' 配额将于 ' + when + ' 重置。');
+        }],
+        [/^(Starting|Started)\s+(.+?),\s*Watch live$/i, (m, st, name) => {
+            const verb = /^Starting$/i.test(st) ? '正在启动 ' : '已启动 ';
+            return verb + name + '，实时观看';
+        }],
 
         [/^(Running|Ran|Searching|Searched|Analyzing|Analyzed|Reading|Editing|Edited|Writing|Wrote|Creating|Created|Deleting|Deleted|Viewing|Listing|Listed|Checking|Checked|Calling|Called|Invoking|Invoked|Executing|Executed|Fetching|Fetched|Updating|Updated|Waiting for)\s+(.+)$/, (m, verb, rest) => {
             const restTrim = rest.trim();
@@ -2206,6 +2236,19 @@
             return (ellipsis ? '... ' : '') + (('还有 ' + num + ' ' + uZh + '，已截断显示。'));
         }],
         [/^(\.\.\.\s*)?truncated for display\.?$/i, (m, ellipsis) => (ellipsis ? '... ' : '') + ('已截断显示。')],
+
+        // 跨源 iframe 报错与 ICU 动态计数
+        [/^UNSUPPORTED_IN_CROSS_ORIGIN_FRAME:\s*Cross-site subframe\s*\(([^)]+)\)\s*is redacted and raw input cannot be delivered there\.\s*Act on it through\s*(page\.frameLocator\([^)]*\)),\s*which reveals it\.?$/i, (m, frame, locator) => ('不支持跨源框架：跨站子框架（' + frame + '）已脱敏隐藏，无法直接向其传递原始输入。请改用 ' + locator + ' 进行操作。')],
+        [/^UNSUPPORTED_IN_CROSS_ORIGIN_FRAME:\s*Raw\s+(.+?)\s+at\s*\(([^)]+)\)\s+lands in a cross-origin frame and cannot be delivered there\.\s*Act on its elements through refs instead,\s*for example\s*(.+)$/i, (m, actionType, coords, example) => ('不支持跨源框架：位于（' + coords + '）的原始 ' + actionType + ' 落在跨源框架中，无法直接传递。请改通过元素引用（refs）操作，例如 ' + example)],
+        [/^(\d+)\s+items?$/i, (m, n) => (n + ' 项')],
+        [/^(\d+)\s+items?\s+selected$/i, (m, n) => ('已选择 ' + n + ' 项')],
+        [/^\((\d+)\s+subagents?\)$/i, (m, n) => ('(' + n + ' 个子智能体)')],
+        [/^(\d+)\s+new team agents?$/i, (m, n) => (n + ' 个新团队智能体')],
+        [/^Stop\s+(\d+)\s+selected$/i, (m, n) => ('停止所选的 ' + n + ' 项')],
+        [/^Imported\s+(\d+)\s+items?\s+into Antigravity\.?$/i, (m, n) => ('已将 ' + n + ' 项导入 Antigravity。')],
+        [/^Moved queued message to position\s+(\d+)\s+of\s+(\d+)$/i, (m, pos, total) => ('已将排队消息移至第 ' + pos + ' / ' + total + ' 位')],
+        [/^Agent:\s*(.+?)\.\s*Change it in the model menu\.?$/i, (m, name) => ('智能体：' + name + '。请在模型菜单中更改。')],
+        [/^Back to\s+([A-Z][A-Za-z0-9 &/_-]{1,40})$/, (m, target) => '返回 ' + target],
 
         // 安全白名单通用动作按钮模板（仅匹配受控 UI 实体名词，防止单字或代码标识符误翻）
         [/^(Add|Cancel|Close|Configure|Connect|Delete|Disconnect|Enable|Install|New|Open|Reconnect|Remove|Restart|Stop|Toggle|View)\s+(?:the\s+)?([a-zA-Z][a-zA-Z ]{1,30})(\??)$/i, (m, verb, noun, qMark) => {
@@ -3001,6 +3044,21 @@
         }
         if ((valNorm === 'Private' || valNorm === 'Shared') && (p.closest?.('button, [role="menuitem"], [role="switch"]') || /Everyone in this project sees this|Only you see this/i.test(p.parentElement ? getParentText(p.parentElement) : ''))) {
             return valNorm === 'Private' ? '私密' : '共享';
+        }
+        // v2.40.0 分段 JSX 与上下文限定词（项目邀请弹窗角色/邀请人、对话回退步骤）
+        if (p.closest?.('[data-testid^="project-invite-row-"]')) {
+            if (valNorm === 'Admin') return '管理员';
+            if (valNorm === 'Member') return '成员';
+            if (valNorm === 'Invited by @') return '邀请人：@';
+            if (valNorm === 'Declining\u2026' || valNorm === 'Declining...') return '正在拒绝…';
+            if (valNorm === 'Joining\u2026' || valNorm === 'Joining...') return '正在加入…';
+        }
+        if (valNorm === 'Invited by @' && /^Invited by @\S+/i.test(pText.trim())) {
+            return '邀请人：@';
+        }
+        if (p.closest?.('[data-testid="rewind-request-step"]')) {
+            if (valNorm === 'Rewind') return '回退';
+            if (valNorm === 'Rewind to before') return '回退至此之前';
         }
         // 上下文窗口弹出框：React 拆段的 "6% used" 与 "31K of 512K tokens"
         if (valNorm === 'used') {

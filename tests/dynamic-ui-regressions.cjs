@@ -194,3 +194,149 @@ test('v2.39.0 Settings Search, sidebar team agents, Git push counts, split-JSX c
     assert.equal(doc.getElementById('v239-plug-expo').textContent, 'Develop, verify, deploy, and monitor mobile apps with Expo and React Native, from Expo docs to EAS builds, TestFlight, and app stores.');
     assert.equal(doc.getElementById('v239-plug-whenever').textContent, 'Build and manage Whenever workflow automations from Antigravity: write and save workflows, turn them on, and read the results of past runs.');
 });
+
+test('v2.40.0 project invitations, rewind steps, model selector, quota, and watch-live translate cleanly in SC', async t => {
+    const dom = createDom(`<!DOCTYPE html><html><body>
+        <div data-testid="project-invite-row-a1">
+            <div>
+                <span id="inv-name">Alpha</span>
+                <span id="inv-admin">Admin</span>
+                <span id="inv-member">Member</span>
+            </div>
+            <span id="inv-by">Invited by @<!-- -->alice</span>
+            <button id="inv-decline" aria-label="Decline invitation to Alpha">Declining\u2026</button>
+            <button id="inv-accept" aria-label="Accept invitation to Alpha">Joining\u2026</button>
+        </div>
+        <div data-testid="rewind-request-step">
+            <span id="rw-label">Rewind</span>
+            <span id="rw-before">Rewind to before</span>
+            <span id="rw-quote">fix auth bug</span>
+        </div>
+        <div id="rw-dyn">Rewind to before fix auth bug</div>
+        <button id="mode-back" aria-label="Back to modes, choose model for Planning">Choose model</button>
+        <div id="choose-for">Choose model for Coding</div>
+        <div id="models-for">Models for Coding</div>
+        <button id="watch-live" aria-label="Starting Browser, Watch live"><span id="watch-badge">Watch live</span></button>
+        <div id="quota-model">Your quota for Gemini 4 has been reached.</div>
+        <div id="quota-reset">Your quota for Gemini 4 resets at 5:00 PM.</div>
+        <div id="side-q">Ask a side question</div>
+        <div id="mute-tab">Mute Tab</div>
+        <div id="sinch-desc">Antigravity CLI plugin for Sinch: Conversation API (SMS, RCS, WhatsApp), Voice, Verification, Fax, Numbers, 10DLC, Email (Mailgun, Mailjet), and more</div>
+        <div id="iso-admin">Admin</div>
+        <div id="iso-rewind">Rewind</div>
+    </body></html>`);
+    t.after(() => dom.window.close());
+
+    const win = dom.window;
+    win.eval(loadRuntime());
+    const doc = win.document;
+    for (let i = 0; i < 20 && doc.getElementById('side-q').textContent === 'Ask a side question'; i++) {
+        await settle();
+    }
+
+    assert.equal(doc.getElementById('inv-admin').textContent, '管理员');
+    assert.equal(doc.getElementById('inv-member').textContent, '成员');
+    assert.equal(doc.getElementById('inv-by').textContent, '邀请人：@alice');
+    assert.equal(doc.getElementById('inv-decline').getAttribute('aria-label'), '拒绝加入 Alpha 的邀请');
+    assert.equal(doc.getElementById('inv-decline').textContent, '正在拒绝…');
+    assert.equal(doc.getElementById('inv-accept').getAttribute('aria-label'), '接受加入 Alpha 的邀请');
+    assert.equal(doc.getElementById('inv-accept').textContent, '正在加入…');
+    assert.equal(doc.getElementById('rw-label').textContent, '回退');
+    assert.equal(doc.getElementById('rw-before').textContent, '回退至此之前');
+    assert.equal(doc.getElementById('rw-dyn').textContent, '回退至此之前：fix auth bug');
+    assert.equal(doc.getElementById('mode-back').getAttribute('aria-label'), '返回模式选择，为 Planning 选择模型');
+    assert.equal(doc.getElementById('mode-back').textContent, '选择模型');
+    assert.equal(doc.getElementById('choose-for').textContent, '为 Coding 选择模型');
+    assert.equal(doc.getElementById('models-for').textContent, 'Coding 可用模型');
+    assert.equal(doc.getElementById('watch-live').getAttribute('aria-label'), '正在启动 Browser，实时观看');
+    assert.equal(doc.getElementById('watch-badge').textContent, '实时观看');
+    assert.equal(doc.getElementById('quota-model').textContent, '您的 Gemini 4 配额已用完。');
+    assert.equal(doc.getElementById('quota-reset').textContent, '您的 Gemini 4 配额将于 5:00 PM 重置。');
+    assert.equal(doc.getElementById('side-q').textContent, '提出侧边问题');
+    assert.equal(doc.getElementById('mute-tab').textContent, '静音标签页');
+    assert.equal(doc.getElementById('iso-admin').textContent, 'Admin');
+    assert.equal(doc.getElementById('iso-rewind').textContent, 'Rewind');
+    // Individual plugin descriptions stay in English per marketplace policy
+    assert.equal(
+        doc.getElementById('sinch-desc').textContent,
+        'Antigravity CLI plugin for Sinch: Conversation API (SMS, RCS, WhatsApp), Voice, Verification, Fax, Numbers, 10DLC, Email (Mailgun, Mailjet), and more'
+    );
+});
+
+test('v2.41.3 context usage panel, cross-origin iframe errors, ICU counts, and UI additions translate cleanly in SC', async t => {
+    const dom = createDom(`<!doctype html><html><body>
+        <div data-testid="context-usage-panel">
+            <div id="ctx-title">Context Window</div>
+            <span id="ctx-pct">42% used</span>
+            <span id="ctx-tokens">12.4k of 128k tokens</span>
+            <span id="ctx-inst">Instructions and tools</span>
+            <span id="ctx-conv">Conversation</span>
+            <span id="ctx-free">Free</span>
+        </div>
+        <div id="iframe-err1">UNSUPPORTED_IN_CROSS_ORIGIN_FRAME: Cross-site subframe (f2) is redacted and raw input cannot be delivered there. Act on it through page.frameLocator('iframe'), which reveals it.</div>
+        <div id="iframe-err2">UNSUPPORTED_IN_CROSS_ORIGIN_FRAME: Raw click at (120, 240) lands in a cross-origin frame and cannot be delivered there. Act on its elements through refs instead, for example page.locator('ref=e12')</div>
+        <div id="icu-items">5 items</div>
+        <div id="icu-selected">3 items selected</div>
+        <div id="icu-tools-on">4 tools enabled</div>
+        <div id="icu-tools-off">1 tool excluded</div>
+        <div id="icu-rem">Show 10 more (25 remaining)</div>
+        <div id="icu-stop">Stop 2 selected</div>
+        <div id="icu-queue">Moved queued message to position 2 of 4</div>
+        <div id="dyn-credits">Available AI credits: 500</div>
+        <div id="dyn-agent">Agent: Gemini Flash. Change it in the model menu.</div>
+        <div id="dyn-allow-plugin">Allow the Firecrawl plugin to read web pages?</div>
+        <div id="dyn-del-ws">Are you sure you want to delete the workspace feature-x?</div>
+        <div id="dyn-del-hook">Are you sure you want to delete the hook "pre-commit"?</div>
+        <div id="dyn-added">Added "Obsidian". Please continue.</div>
+        <div id="dyn-adding">Adding... Firecrawl</div>
+        <div id="dyn-back">Back to Obsidian</div>
+        <div id="stat-back">Back to Customizations</div>
+        <div id="stat-hooks">Hooks run local commands automatically during agent lifecycle events with access to conversation context.</div>
+        <div id="stat-ws-agent">Workspace Agent</div>
+        <div id="stat-payg">Pay-as-you-go enabled.</div>
+        <div id="mp-cad">3D mechanical &amp; electrical CAD, PCB layout, FEA, CFD, thermal, and circuit simulation with an interactive 3D STEP/STL/GLB viewer. Build parametric parts and assemblies, run real physics solvers, and automate DFM checks.</div>
+        <div id="mp-gcloud">Build, deploy, and manage Google Cloud with gcloud CLI safety, IAM/ADC authentication, project onboarding, and grounded docs. Includes Developer Knowledge MCP and on-demand skills for Cloud Run, GKE, BigQuery, Gemini platform, and more.</div>
+    </body></html>`);
+    t.after(() => dom.window.close());
+
+    const win = dom.window;
+    win.eval(loadRuntime());
+    const doc = win.document;
+    for (let i = 0; i < 20 && doc.getElementById('ctx-free').textContent === 'Free'; i++) {
+        await settle();
+    }
+
+    assert.equal(doc.getElementById('ctx-pct').textContent, '42% 已用');
+    assert.equal(doc.getElementById('ctx-tokens').textContent, '12.4k / 128k Token');
+    assert.equal(doc.getElementById('ctx-free').textContent, '空闲');
+    assert.equal(doc.getElementById('dyn-back').textContent, '返回 Obsidian');
+    assert.ok(doc.getElementById('iframe-err1').textContent.includes('不支持跨源框架：跨站子框架（f2）'));
+    assert.ok(doc.getElementById('iframe-err2').textContent.includes('不支持跨源框架：位于（120, 240）的原始 click'));
+    assert.equal(doc.getElementById('icu-items').textContent, '5 项');
+    assert.equal(doc.getElementById('icu-selected').textContent, '已选择 3 项');
+    assert.equal(doc.getElementById('icu-tools-on').textContent, '4 个工具已启用');
+    assert.equal(doc.getElementById('icu-tools-off').textContent, '1 个工具已排除');
+    assert.equal(doc.getElementById('icu-rem').textContent, '再显示 10 项（还剩 25 项）');
+    assert.equal(doc.getElementById('icu-stop').textContent, '停止所选的 2 项');
+    assert.equal(doc.getElementById('icu-queue').textContent, '已将排队消息移至第 2 / 4 位');
+    assert.equal(doc.getElementById('dyn-credits').textContent, '可用 AI 额度：500');
+    assert.equal(doc.getElementById('dyn-agent').textContent, '智能体：Gemini Flash。请在模型菜单中更改。');
+    assert.equal(doc.getElementById('dyn-allow-plugin').textContent, '要允许 Firecrawl 插件 read web pages 吗？');
+    assert.equal(doc.getElementById('dyn-del-ws').textContent, '您确定要删除工作区 feature-x 吗？');
+    assert.equal(doc.getElementById('dyn-del-hook').textContent, '确定要删除 Hook“pre-commit”吗？');
+    assert.equal(doc.getElementById('dyn-added').textContent, '已添加“Obsidian”，请继续。');
+    assert.equal(doc.getElementById('dyn-adding').textContent, '正在添加 Firecrawl');
+    assert.equal(doc.getElementById('stat-back').textContent, '返回自定义');
+    assert.ok(doc.getElementById('stat-hooks').textContent.includes('Hook 会在智能体生命周期事件期间自动运行本地命令'));
+    assert.equal(doc.getElementById('stat-ws-agent').textContent, '工作区智能体');
+    assert.equal(doc.getElementById('stat-payg').textContent, '已启用按量付费。');
+    // Individual plugin descriptions stay in English per marketplace policy
+    assert.equal(
+        doc.getElementById('mp-cad').textContent,
+        '3D mechanical & electrical CAD, PCB layout, FEA, CFD, thermal, and circuit simulation with an interactive 3D STEP/STL/GLB viewer. Build parametric parts and assemblies, run real physics solvers, and automate DFM checks.'
+    );
+    assert.equal(
+        doc.getElementById('mp-gcloud').textContent,
+        'Build, deploy, and manage Google Cloud with gcloud CLI safety, IAM/ADC authentication, project onboarding, and grounded docs. Includes Developer Knowledge MCP and on-demand skills for Cloud Run, GKE, BigQuery, Gemini platform, and more.'
+    );
+});
